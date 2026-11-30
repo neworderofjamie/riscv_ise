@@ -356,7 +356,7 @@ void simThread(const std::vector<uint32_t> &initCode, const std::vector<uint32_t
     std::memcpy(coreScalarInitData.data() + inhNeuronIDStartPtr, &inhNeuronIDStart, 4);
 
     // Build ISE with vector co-processor
-    RISCV riscV;
+    RISCV riscV(coreID);
     riscV.addCoprocessor<VectorProcessor>(vectorQuadrant);
 
 
