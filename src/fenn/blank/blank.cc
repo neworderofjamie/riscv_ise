@@ -91,7 +91,6 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
     barrier.wait();
     if(coreID == 0) {
         deviceControl.setEnabled(false);
-        deviceControl.setBootAddress(FeNN::Common::bootAddress);
     }
     
     LOGI << "Copying instructions (" << code.size() * sizeof(uint32_t) << " bytes)";
