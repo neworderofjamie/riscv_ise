@@ -13,7 +13,7 @@ compiler_frontend:
 frontend:
 	$(MAKE) -C $(FENN_DIR)/../frontend
 
-fenn_assembler: common
+fenn_assembler: common fenn_common
 	$(MAKE) -C $(FENN_DIR)/assembler
 
 fenn_backend: fenn_assembler fenn_common fenn_compiler fenn_ise
