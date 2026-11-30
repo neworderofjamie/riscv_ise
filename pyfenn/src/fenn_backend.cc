@@ -11,6 +11,7 @@
 #include "frontend/process_group.h"
 
 // FeNN common includes
+#include "fenn/common/downsampler.h"
 #include "fenn/common/logging.h"
 #include "fenn/common/genx_320.h"
 #include "fenn/common/genx320_bias.h"
@@ -242,6 +243,17 @@ PYBIND11_MODULE(_fenn_backend, m)
                 genx320.setBias<FeNN::Common::Bias::HPF>(0);
                 genx320.setBias<FeNN::Common::Bias::Refr>(0);
             });
+    
+    //------------------------------------------------------------------------
+    // fenn_backend.Downsampler
+    //------------------------------------------------------------------------
+    pybind11::class_<FeNN::Common::Downsampler>(m, "Downsampler")
+        .def_property("x_scale", pybind11::cpp_function(), &FeNN::Common::Downsampler::setXScale)
+        .def_property("y_scale", pybind11::cpp_function(), &FeNN::Common::Downsampler::setYScale)
+        .def("set_polarity_control", &FeNN::Common::Downsampler::setPolarityControl,
+             pybind11::arg("pass_on"), pybind11::arg("pass_off"), pybind11::arg("merge_polarities"))
+        .def("set_core_range", &FeNN::Common::Downsampler::setCoreRange,
+             pybind11::arg("core_0_max"), pybind11::arg("core_1_min"));
 
     //------------------------------------------------------------------------
     // fenn_backend.Runtime
@@ -264,6 +276,11 @@ PYBIND11_MODULE(_fenn_backend, m)
             [](Backend::RuntimeHW &runtime)
             {
                 return runtime.getDeviceControl().getGenX320();
+            })
+        .def_property_readonly("downsampler", 
+            [](Backend::RuntimeHW &runtime)
+            {
+                return runtime.getDeviceControl().getDownsampler();
             });
 
     //------------------------------------------------------------------------
