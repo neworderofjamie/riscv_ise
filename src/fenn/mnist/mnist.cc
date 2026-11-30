@@ -635,7 +635,7 @@ int main(int argc, char** argv)
         // Put core into reset state
         LOGI << "Resetting";
         deviceControl.setEnabled(false);
-        deviceControl.setBootAddress(FeNN::Common::bootAddress);
+        //deviceControl.setBootAddress(FeNN::Common::bootAddress);
     
         {
             LOGI << "DMAing vector init data to device";
