@@ -298,5 +298,6 @@ PYBIND11_MODULE(_fenn_backend, m)
 
         .def_property_readonly("slave_buffer_overflow", &Backend::RuntimeSim::getSlaveBufferOverflow)
         .def_property_readonly("saturation_count", &Backend::RuntimeSim::getSaturationCount)
-        .def("dump_memories", &Backend::RuntimeSim::dumpMemories);
+        .def("dump_memories", &Backend::RuntimeSim::dumpMemories,
+             pybind11::arg("prefix") = "");
 }

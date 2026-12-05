@@ -181,7 +181,7 @@ void ScalarDataMemory::dump(const std::string &filename) const
 {
     std::ofstream file(filename);
     for(size_t i = 0; i < m_Data.size(); i++) {
-        file << std::hex << std::setw(2) << std::setfill('0') << m_Data[i];
+        file << std::hex << std::setw(2) << std::setfill('0') << (int)m_Data[i];
         if((i % 4) == 3) {
             file << std::endl;
         }
@@ -323,13 +323,13 @@ bool RISCV::run()
         }
 
         dumpRegisters();
-        dumpMemories();
+        dumpMemories("");
         return false;
     }
     catch(const std::exception &exc) {
         LOGE_FENN_ISE << "Internal error: " << exc.what();
         dumpRegisters();
-        dumpMemories();
+        dumpMemories("");
         return false;
     }
 
@@ -353,17 +353,17 @@ void RISCV::dumpRegisters() const
     }
 }
 //----------------------------------------------------------------------------
-void RISCV::dumpMemories() const
+void RISCV::dumpMemories(const std::string &prefix) const
 {
-    m_ScalarDataMemory.dump("scalar_data_" + std::to_string(m_DeviceIndex) + ".csv");
-    m_SpikeDataMemory.dump("spike_data_" + std::to_string(m_DeviceIndex) + ".csv");
-    m_InstructionMemory.dump("instructions_" + std::to_string(m_DeviceIndex) + ".csv");
+    m_ScalarDataMemory.dump(prefix + "scalar_data_" + std::to_string(m_DeviceIndex) + ".csv");
+    m_SpikeDataMemory.dump(prefix + "spike_data_" + std::to_string(m_DeviceIndex) + ".csv");
+    m_InstructionMemory.dump(prefix + "instructions_" + std::to_string(m_DeviceIndex) + ".csv");
 
     // Loop through co-processor quadrants
     for(int c = 0; c < 3; c++) {
         // If co-processor present, dump it's memories
         if(m_Coprocessors[c]) {
-            m_Coprocessors[c]->dumpMemories(m_DeviceIndex);
+            m_Coprocessors[c]->dumpMemories(prefix, m_DeviceIndex);
         }
     }
 }

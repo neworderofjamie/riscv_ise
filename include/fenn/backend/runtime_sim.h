@@ -98,7 +98,7 @@ public:
     std::vector<std::vector<size_t>> getSaturationCount() const;
 
     //! Dump the various memories on all devices to file
-    void dumpMemories() const;
+    void dumpMemories(const std::string &prefix = "") const;
 
 protected:
     //------------------------------------------------------------------------

@@ -477,12 +477,12 @@ void VectorProcessor::dumpRegisters() const
     }
 }
 //------------------------------------------------------------------------
-void VectorProcessor::dumpMemories(size_t deviceIndex) const
+void VectorProcessor::dumpMemories(const std::string &prefix, size_t deviceIndex) const
 {
-    m_VectorDataMemory.dump("vector_data_" + std::to_string(deviceIndex) + ".csv");
+    m_VectorDataMemory.dump(prefix + "vector_data_" + std::to_string(deviceIndex) + ".csv");
 
     for(size_t i = 0; i < m_LaneLocalMemories.size(); i++) {
-        m_LaneLocalMemories[i].dump("lane_local_data_" + std::to_string(deviceIndex) + "_" + std::to_string(i) + ".csv");
+        m_LaneLocalMemories[i].dump(prefix + "lane_local_data_" + std::to_string(deviceIndex) + "_" + std::to_string(i) + ".csv");
     }
 }
 //------------------------------------------------------------------------

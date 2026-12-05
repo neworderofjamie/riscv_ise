@@ -70,7 +70,7 @@ public:
     virtual void setInstructions(const std::vector<uint32_t> &instructions) override final;
     virtual void resetStats() override final;
     virtual void dumpRegisters() const override final;
-    virtual void dumpMemories(size_t deviceIndex) const override final;
+    virtual void dumpMemories(const std::string &prefix, size_t deviceIndex) const override final;
 
     //------------------------------------------------------------------------
     // Public API

@@ -402,10 +402,10 @@ std::vector<std::vector<size_t>> RuntimeSim::getSaturationCount() const
     return values;
 }
 //------------------------------------------------------------------------
-void RuntimeSim::dumpMemories() const
+void RuntimeSim::dumpMemories(const std::string &prefix) const
 {
     for(const auto &d : getDevices()) {
-        static_cast<const DeviceFeNNSim*>(d.get())->getRISCV().dumpMemories();
+        static_cast<const DeviceFeNNSim*>(d.get())->getRISCV().dumpMemories(prefix);
     }
 }
 //------------------------------------------------------------------------

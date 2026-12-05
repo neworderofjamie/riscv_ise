@@ -121,14 +121,14 @@ public:
         virtual void setInstructions(const std::vector<uint32_t> &instructions) = 0;
         virtual void resetStats() = 0;
         virtual void dumpRegisters() const = 0;
-        virtual void dumpMemories(size_t deviceIndex) const = 0;
+        virtual void dumpMemories(const std::string &prefix, size_t deviceIndex) const = 0;
     };
 
     RISCV(size_t deviceIndex, size_t numInstructionWords = 1024, size_t numDataBytes = (4096 * 16), size_t numSpikeBytes = 4096);
 
     bool run();
     void dumpRegisters() const;
-    void dumpMemories() const;
+    void dumpMemories(const std::string &prefix) const;
 
     template<typename T, typename... CoprocessorArgs>
     void addCoprocessor(uint32_t quadrant, CoprocessorArgs&&... coprocessorArg)
