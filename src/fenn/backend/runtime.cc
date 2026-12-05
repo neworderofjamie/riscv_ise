@@ -729,6 +729,13 @@ Runtime::Runtime(const std::vector<std::shared_ptr<const Frontend::Kernel>> &ker
     m_NumFieldBytes = fieldBase - fieldStart;
     LOGI_FENN_BACKEND << m_NumFieldBytes << " bytes of BRAM required for fields";
 }
+//------------------------------------------------------------------------
+void Runtime::dumpMemories(const std::string &prefix) const
+{
+    for(const auto &d : getDevices()) {
+        static_cast<const DeviceFeNN*>(d.get())->dumpMemories(prefix);
+    }
+}
 //----------------------------------------------------------------------------
 void Runtime::allocatePreamble()
 {

@@ -259,7 +259,10 @@ PYBIND11_MODULE(_fenn_backend, m)
     // fenn_backend.Runtime
     //------------------------------------------------------------------------
     pybind11::class_<Backend::Runtime, Frontend::Runtime>(m, "Runtime")
-        WRAP_METHOD("get_kernel_code", Backend, Runtime, getKernelCode);
+        WRAP_METHOD("get_kernel_code", Backend, Runtime, getKernelCode)
+        
+        .def("dump_memories", &Backend::Runtime::dumpMemories,
+             pybind11::arg("prefix") = "");
 
     //------------------------------------------------------------------------
     // fenn_backend.RuntimeHW
@@ -297,7 +300,5 @@ PYBIND11_MODULE(_fenn_backend, m)
              pybind11::arg("spike_inject_data") = std::vector<uint32_t>{})
 
         .def_property_readonly("slave_buffer_overflow", &Backend::RuntimeSim::getSlaveBufferOverflow)
-        .def_property_readonly("saturation_count", &Backend::RuntimeSim::getSaturationCount)
-        .def("dump_memories", &Backend::RuntimeSim::dumpMemories,
-             pybind11::arg("prefix") = "");
+        .def_property_readonly("saturation_count", &Backend::RuntimeSim::getSaturationCount);
 }

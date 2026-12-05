@@ -51,7 +51,9 @@ public:
                                                          const std::vector<size_t> &shape, const std::vector<size_t> &strides) override final;
     virtual std::unique_ptr<DRAMArrayBase> createDRAMArray(const CompilerFrontend::Type::ResolvedType &type,
                                                            const std::vector<size_t> &shape, const std::vector<size_t> &strides) override final;
- 
+
+    virtual void dumpMemories(const std::string &prefix = "") const override final;
+
     //------------------------------------------------------------------------
     // Public API
     //------------------------------------------------------------------------
@@ -96,9 +98,6 @@ public:
     std::vector<uint32_t> getSlaveBufferOverflow() const;
 
     std::vector<std::vector<size_t>> getSaturationCount() const;
-
-    //! Dump the various memories on all devices to file
-    void dumpMemories(const std::string &prefix = "") const;
 
 protected:
     //------------------------------------------------------------------------

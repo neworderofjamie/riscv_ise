@@ -1,6 +1,8 @@
 #include "fenn/backend/runtime_hw.h"
 
 // Standard C++ includes
+#include <fstream>
+#include <iomanip>
 #include <optional>
 #include <stdexcept>
 
@@ -331,6 +333,33 @@ std::unique_ptr<DRAMArrayBase> DeviceFeNNHW::createDRAMArray(const Type::Resolve
                                                              const std::vector<size_t> &strides)
 {
     return std::make_unique<::DRAMArray>(type, shape, strides, *this);
+}
+//----------------------------------------------------------------------------
+void DeviceFeNNHW::dumpMemories(const std::string &prefix) const
+{
+    // Data memory
+    {
+        std::ofstream file(prefix + "scalar_data_" + std::to_string(getDeviceIndex()) + ".csv");
+        volatile const uint8_t *data = getDevice().getDataMemory();
+        for(size_t i = 0; i < getDevice().getDataMemorySize(); i++) {
+            file << std::hex << std::setw(2) << std::setfill('0') << (int)*data++;
+            if((i % 4) == 3) {
+                file << std::endl;
+            }
+            else {
+                file << ", ";
+            }
+        }
+    }
+
+    // Instruction memory
+    {
+        std::ofstream file(prefix + "instructions_" + std::to_string(getDeviceIndex()) + ".csv");
+        volatile const uint32_t *data = getDevice().getInstructionMemory();
+        for(size_t i = 0; i < (getDevice().getInstructionMemorySize() / sizeof(uint32_t)); i++) {
+            file << std::hex << std::setw(8) << std::setfill('0') << *data++ << std::endl;
+        }
+    }
 }
 
 //----------------------------------------------------------------------------

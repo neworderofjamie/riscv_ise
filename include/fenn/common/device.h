@@ -58,6 +58,9 @@ public:
 
     std::optional<unsigned int> getSOCPower() const;
 
+    size_t getDataMemorySize() const{ return m_DataMemoryUIO->getSize(); }
+    size_t getInstructionMemorySize() const{ return m_InstructionMemoryUIO->getSize(); }
+
 private:
     //------------------------------------------------------------------------
     // Members

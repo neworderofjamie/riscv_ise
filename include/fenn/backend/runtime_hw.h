@@ -49,6 +49,8 @@ public:
     virtual std::unique_ptr<DRAMArrayBase> createDRAMArray(const CompilerFrontend::Type::ResolvedType &type,
                                                            const std::vector<size_t> &shape, const std::vector<size_t> &strides) override final;
 
+    virtual void dumpMemories(const std::string &prefix = "") const override final;
+
     //------------------------------------------------------------------------
     // Public API
     //------------------------------------------------------------------------

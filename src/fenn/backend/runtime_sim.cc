@@ -351,6 +351,11 @@ std::unique_ptr<DRAMArrayBase> DeviceFeNNSim::createDRAMArray(const Type::Resolv
     return std::make_unique<::DRAMArray>(type, shape, strides, *this);
 }
 //----------------------------------------------------------------------------
+void DeviceFeNNSim::dumpMemories(const std::string &prefix) const
+{
+    getRISCV().dumpMemories(prefix);
+}
+//----------------------------------------------------------------------------
 uint32_t DeviceFeNNSim::getSlaveBufferOverflow() const
 {
     return m_Router->readReg(ISE::RouterSim::Register::SLAVE_BUFFER_OVERFLOW_COUNT);
@@ -400,13 +405,6 @@ std::vector<std::vector<size_t>> RuntimeSim::getSaturationCount() const
     }
 
     return values;
-}
-//------------------------------------------------------------------------
-void RuntimeSim::dumpMemories(const std::string &prefix) const
-{
-    for(const auto &d : getDevices()) {
-        static_cast<const DeviceFeNNSim*>(d.get())->getRISCV().dumpMemories(prefix);
-    }
 }
 //------------------------------------------------------------------------
 std::unique_ptr<Frontend::DeviceBase> RuntimeSim::createDevice(size_t deviceIndex)

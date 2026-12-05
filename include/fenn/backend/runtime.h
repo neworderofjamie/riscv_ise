@@ -216,6 +216,8 @@ public:
     virtual std::unique_ptr<DRAMArrayBase> createDRAMArray(const CompilerFrontend::Type::ResolvedType &type,
                                                            const std::vector<size_t> &shape, const std::vector<size_t> &strides) = 0;
 
+    virtual void dumpMemories(const std::string &prefix = "") const = 0;
+
     //------------------------------------------------------------------------
     // DeviceBase virtuals
     //------------------------------------------------------------------------
@@ -292,6 +294,8 @@ public:
     size_t getDMARowBufferSize() const{ return m_DMARowBufferSize; }
     size_t getNumFieldBytes() const{ return m_NumFieldBytes; }
     auto getNeuronRoundingMode() const{ return m_NeuronUpdateRoundingMode; }
+
+    void dumpMemories(const std::string &prefix = "") const;
 
 protected:
     //------------------------------------------------------------------------
