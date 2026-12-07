@@ -301,8 +301,10 @@ void DeviceFeNNHW::runCurrentKernel()
         LOGD_FENN_BACKEND << "Done";
     }
     else {
-        const auto exceptionData = m_Device.getExceptionData(4);
-        LOGE_FENN_BACKEND << "Error running kernel cause:" << exceptionData.cause << ", PC:" << exceptionData.pc;        
+        LOGE_FENN_BACKEND << "Timeout running kernel - dumping memory";
+        dumpMemories("timeout_");
+        //const auto exceptionData = m_Device.getExceptionData(4);
+        //LOGE_FENN_BACKEND << "Error running kernel cause:" << exceptionData.cause << ", PC:" << exceptionData.pc;        
         //uint32_t registers[31];
     }
 }

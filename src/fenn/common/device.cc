@@ -51,13 +51,16 @@ bool Device::waitOnNonZero(uint32_t address) const
 {
     // Wait until address is non-zero
     assert((address % 4) == 0);
+    const auto startTime = std::chrono::high_resolution_clock::now();
+    bool timeout = false;
     volatile const uint32_t *data = reinterpret_cast<volatile const uint32_t*>(getDataMemory() + address);
-    while(*data == 0){
+    while(*data == 0 && !timeout){
+        timeout =  ((std::chrono::high_resolution_clock::now() - startTime).count() > 10.0);
         //std::this_thread::sleep_for(std::chrono::microseconds{10});
     }
 
     // Return true if success
-    return true;//(*data == 1);
+    return !timeout;//(*data == 1);
 }
 //----------------------------------------------------------------------------
 Device::ExceptionData Device::getExceptionData(uint32_t address) const
