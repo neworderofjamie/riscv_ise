@@ -371,6 +371,7 @@ RuntimeHW::RuntimeHW(const std::vector<std::shared_ptr<const Frontend::Kernel>> 
 :   Runtime(kernels, numDevices, false, useDRAMForWeights, keepParamsInRegisters, neuronUpdateRoundingMode, dmaBufferSize),
     m_DeviceControl(numDevices)
 {
+    m_DeviceControl.setEnabled(false);
     // Set the device's boot address
     //m_DeviceControl.setBootAddress(FeNN::Common::bootAddress);
 }
