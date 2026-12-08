@@ -5,8 +5,8 @@ from pyfenn._frontend import EventSource, Variable
 from pyfenn.utils import pad
 
 class RNGInit:
-    def __init__(self, backend: ModuleType):
-        self.seed = backend.Variable(64, "int16_t")
+    def __init__(self, backend: ModuleType, num_cores: int = 1):
+        self.seed = backend.Variable((num_cores, 64), "int16_t")
         self.process = backend.RNGInitProcess(self.seed)
 
 class Memset:
