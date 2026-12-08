@@ -199,7 +199,7 @@ with open(f"throughput_{device}_perf.csv", "w") as csv_file:
     
     csv_writer.writerow(["Num neurons", "Using DRAM for weights", "Dense connectivity",
                          "Probability of connection", "Num spikes", "Simulation time [s]", "Num neuron update instructions", "Num event processing instructions",
-                         "Num neuron update cycles", "Num event processing cycles", "Stride",])
+                         "Num neuron update cycles", "Num event processing cycles", "Stride"])
 
     # Build configs
     #configs = [(e, True, 0.1) for e in range(1024, 25601, 1024)] 
@@ -221,7 +221,7 @@ with open(f"throughput_{device}_perf.csv", "w") as csv_file:
             
             # Write CSV
             csv_writer.writerow([num_neurons, use_dram_for_weights, dense, probability_connection,
-                                 len(data[0]), len(data[2])] + list(data[4:]))
+                                 len(data[0])] + list(data[2:]))
             
             if plot:
                 axes[i, j].scatter(data[0], data[1], s=1)
