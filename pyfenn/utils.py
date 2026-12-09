@@ -533,3 +533,6 @@ def generate_fixed_prob(num_pre: int, num_post: int,
         # Add indices of 1s to row
         rows.append(np.where(row_mask)[0])
     return rows
+
+def generate_one_to_one(num_pre: int) -> RaggedArray:
+    return [[i] for i in range(num_pre)]

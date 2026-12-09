@@ -8,8 +8,8 @@ from pyfenn.models import Downsample2D, SparseLinear, Memset
 from pyfenn.utils import PythonLogAppender
 
 from pyfenn.utils import (build_sparse_connectivity, build_spike_array,
-                          copy_and_push, get_views, pull_spikes,
-                          zero_and_push)
+                          copy_and_push, generate_one_to_one, get_views, 
+                          pull_spikes, zero_and_push)
 
 # Enumeration of the detectors in the output layer of model
 class Detector(IntEnum):
@@ -104,7 +104,7 @@ class CUBALIFIE:
 
 
 # Size of (square) camera input 
-INPUT_SIZE = 256
+INPUT_SIZE = 320
 
 # Size of (square) downsampling kernel
 KERNEL_SIZE = 8
@@ -114,6 +114,8 @@ MACRO_PIXEL_SIZE = INPUT_SIZE // KERNEL_SIZE
 
 # Size of (square) detector layer 
 DETECTOR_SIZE = MACRO_PIXEL_SIZE - 2
+
+IN
 
 MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS = 5
 MACRO_PIXEL_DETECTOR_EXC_WEIGHT = int(round(1.0 * 2**MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS))
@@ -179,6 +181,7 @@ for yi in range(MACRO_PIXEL_SIZE):
         macro_pixel_detector_inh_inds.append(np.asarray(row_inds, dtype=int))
 
 
+input_to_macro_pixel = generate_one_to_one(32 * 32)
 
 num_sparse_connectivity_bits = 14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS
 macro_pixel_detector_exc_conn = build_sparse_connectivity([macro_pixel_detector_exc_inds], 
@@ -214,12 +217,11 @@ else:
     lose_early_mask = (courtyard_data["t"] > 1000)
     courtyard_data = courtyard_data[lose_early_mask]
 
-    # Only keep on events and x and y < 256
-    courtyard_data = courtyard_data[courtyard_data["p"] & (courtyard_data["x"] < 256) & (courtyard_data["y"] < 256)]
+    # Only keep on events
+    courtyard_data = courtyard_data[courtyard_data["p"]]
     
     # Downsample
-    courtyard_data["x"] //= 8
-    courtyard_data["y"] //= 8
+    courtyard_data["x"] *= 0.1
 
     assert np.all(courtyard_data["x"] < 32)
     assert np.all(courtyard_data["y"] < 32)
