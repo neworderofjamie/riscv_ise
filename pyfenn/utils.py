@@ -535,4 +535,4 @@ def generate_fixed_prob(num_pre: int, num_post: int,
     return rows
 
 def generate_one_to_one(num_pre: int) -> RaggedArray:
-    return [[i] for i in range(num_pre)]
+    return [np.asarray([i]) for i in range(num_pre)]

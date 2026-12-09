@@ -4,7 +4,7 @@ import pyfenn.fenn_backend as backend
 
 from argparse import ArgumentParser
 from enum import IntEnum
-from pyfenn.models import Downsample2D, SparseLinear, Memset
+from pyfenn.models import SparseLinear, Memset
 from pyfenn.utils import PythonLogAppender
 
 from pyfenn.utils import (build_sparse_connectivity, build_spike_array,
@@ -30,7 +30,7 @@ class CUBALIF:
         alpha = np.exp(-1.0 / tau_m)
 
         self.v = backend.Variable(self.shape, dtype, name=f"{name}_V")
-        self.i = backend.Variable(self.shape, "s2_13_sat_t", name=f"{name}_I")
+        self.i = backend.Variable(self.shape, "s10_5_sat_t", name=f"{name}_I")
         channel = backend.EventChannel(self.shape, name=f"{name}_out_spikes")
         self.spike_sink = channel.sink
         self.out_spikes = channel.source
@@ -38,7 +38,7 @@ class CUBALIF:
             f"""
             s5_10_sat_t inSyn;
             {{
-                inSyn = (I * {syn_scale}h10);
+                inSyn = (I @ {syn_scale}h10);
                 I *= {beta}h15;
             }}
             
@@ -115,7 +115,8 @@ MACRO_PIXEL_SIZE = INPUT_SIZE // KERNEL_SIZE
 # Size of (square) detector layer 
 DETECTOR_SIZE = MACRO_PIXEL_SIZE - 2
 
-IN
+INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS = 5
+INPUT_MACRO_PIXEL_WEIGHT = int(round(0.8 * 2**INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS))
 
 MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS = 5
 MACRO_PIXEL_DETECTOR_EXC_WEIGHT = int(round(1.0 * 2**MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS))
@@ -181,18 +182,16 @@ for yi in range(MACRO_PIXEL_SIZE):
         macro_pixel_detector_inh_inds.append(np.asarray(row_inds, dtype=int))
 
 
-input_to_macro_pixel = generate_one_to_one(32 * 32)
-
-num_sparse_connectivity_bits = 14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS
+input_to_macro_pixel_inds = generate_one_to_one(MACRO_PIXEL_SIZE * MACRO_PIXEL_SIZE)
+input_to_macro_pixel_conn = build_sparse_connectivity([input_to_macro_pixel_inds],
+                                                      INPUT_MACRO_PIXEL_WEIGHT,
+                                                      14 - INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS)
 macro_pixel_detector_exc_conn = build_sparse_connectivity([macro_pixel_detector_exc_inds], 
                                                           MACRO_PIXEL_DETECTOR_EXC_WEIGHT, 
-                                                          num_sparse_connectivity_bits)
+                                                          14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS)
 macro_pixel_detector_inh_conn = build_sparse_connectivity([macro_pixel_detector_inh_inds], 
                                                           MACRO_PIXEL_DETECTOR_INH_WEIGHT, 
-                                                          num_sparse_connectivity_bits)
-
-print(macro_pixel_detector_exc_conn[0].shape)
-print(macro_pixel_detector_inh_conn[0].shape)
+                                                          14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS)
 
 parser = ArgumentParser("Optic flow demo")
 parser.add_argument("--device", action="store_true", help="Run model on FeNN hardware")
@@ -221,10 +220,11 @@ else:
     courtyard_data = courtyard_data[courtyard_data["p"]]
     
     # Downsample
-    courtyard_data["x"] *= 0.1
+    courtyard_data["x"] //= KERNEL_SIZE
+    courtyard_data["y"] //= KERNEL_SIZE
 
-    assert np.all(courtyard_data["x"] < 32)
-    assert np.all(courtyard_data["y"] < 32)
+    assert np.all(courtyard_data["x"] < MACRO_PIXEL_SIZE)
+    assert np.all(courtyard_data["y"] < MACRO_PIXEL_SIZE)
     
     # Determine which frame each event is destined for
     event_frame = courtyard_data["t"] // (33 * 1000)
@@ -246,7 +246,8 @@ else:
     # Turn each frame into a spike array
     # **NOTE** we use POT shape to build flat spike indices
     courtyard_frames = [build_spike_array((e["t"] // 1000) - (33 * i), 
-                                          np.ravel_multi_index((e["x"], e["y"]), (32, 32)))
+                                          np.ravel_multi_index((e["x"], e["y"]), 
+                                          (MACRO_PIXEL_SIZE, MACRO_PIXEL_SIZE)))
                         for i, e in enumerate(timestep_events)]
     
     # Count maximum events per frame and build event source buffer
@@ -264,22 +265,26 @@ detector_pop = CUBALIFIE(backend, (DETECTOR_SIZE * DETECTOR_SIZE * len(Detector)
                          v_thresh=10.0, num_timesteps=NUM_TIMESTEPS_PER_FRAME, name="Detector")
 
 # Synapses
-downsample_pop = Downsample2D(backend, event_input, macro_pixel_pop.i, 0.8, name="EventCamMacroPixel")
+downsample_pop = SparseLinear(backend, event_input, macro_pixel_pop.i, weight_dtype="s10_5_sat_t", 
+                              max_row_length=32, num_sparse_connectivity_bits=14 - INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS,
+                              name="EventCamMacroPixel")
 macro_pixel_detector_exc_pop = SparseLinear(backend, macro_pixel_pop.out_spikes, 
                                             detector_pop.i_exc, weight_dtype="s10_5_sat_t", max_row_length=macro_pixel_detector_exc_conn[0].shape[1],
-                                            num_sparse_connectivity_bits=num_sparse_connectivity_bits, 
+                                            num_sparse_connectivity_bits=14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS, 
                                             name="MacroPixelDetectorExc")
 macro_pixel_detector_inh_pop = SparseLinear(backend, macro_pixel_pop.out_spikes, 
                                             detector_pop.i_inh, weight_dtype="s10_5_sat_t", max_row_length=macro_pixel_detector_inh_conn[0].shape[1],
-                                            num_sparse_connectivity_bits=num_sparse_connectivity_bits, 
+                                            num_sparse_connectivity_bits=14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS, 
                                             name="MacroPixelDetectorInh")
 
 # Initialisation
+macro_pixel_i_zero = Memset(backend, macro_pixel_pop.i, name="zero_i")
 detector_e_zero = Memset(backend, detector_pop.i_exc, name="zero_i_exc")
 detector_i_zero = Memset(backend, detector_pop.i_inh, name="zero_i_inh")
 
 # Group processes
-i_zero_processes = backend.ProcessGroup([detector_e_zero.process, 
+i_zero_processes = backend.ProcessGroup([macro_pixel_i_zero.process,
+                                         detector_e_zero.process, 
                                          detector_i_zero.process])
 neuron_update_processes = backend.ProcessGroup([macro_pixel_pop.process, 
                                                 detector_pop.process])
@@ -316,15 +321,16 @@ if args.disassemble:
 # Allocate memory for model
 runtime.allocate()
 
+print(input_to_macro_pixel_conn[0].shape)
 # Copy connectivity
-copy_and_push(macro_pixel_detector_exc_conn[0], macro_pixel_detector_exc_pop.weight, runtime)
-copy_and_push(macro_pixel_detector_inh_conn[0], macro_pixel_detector_inh_pop.weight, runtime)
+copy_and_push(np.concatenate(input_to_macro_pixel_conn, axis=1), downsample_pop.weight, runtime)
+copy_and_push(np.concatenate(macro_pixel_detector_exc_conn, axis=1), macro_pixel_detector_exc_pop.weight, runtime)
+copy_and_push(np.concatenate(macro_pixel_detector_inh_conn, axis=1), macro_pixel_detector_inh_pop.weight, runtime)
 
 
 # Initialise membrane voltages
 # **TODO** use init kernel
 zero_and_push(macro_pixel_pop.v, runtime)
-zero_and_push(macro_pixel_pop.i, runtime)
 zero_and_push(detector_pop.v, runtime)
 
 zero_and_push(detector_pop.spike_sink, runtime)
