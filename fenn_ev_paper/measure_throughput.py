@@ -8,7 +8,7 @@ from pyfenn.utils import PythonLogAppender
 
 from pyfenn.utils import (build_sparse_connectivity, ceil_divide,
                           copy_and_push, generate_fixed_prob, pull_spikes,
-                          split_sparse_connectivity, zero_and_push)
+                          seed_and_push, split_sparse_connectivity, zero_and_push)
 
 from tqdm.auto import tqdm
 from time import perf_counter
@@ -97,7 +97,7 @@ def simulate_fenn(device, num_cores, num_neurons=2048, num_timesteps=1000, dense
         
     # Initialisation
     i_zero = Memset(backend, neuron_pop.i, name="zero_i")
-    rng_init = RNGInit(backend)
+    rng_init = RNGInit(backend, num_cores)
 
     # Group processes
     perf_counters = ["num_instructions", "num_clock_cycles", "num_slave_buffer_overflows"]
@@ -123,7 +123,7 @@ def simulate_fenn(device, num_cores, num_neurons=2048, num_timesteps=1000, dense
     # Disassemble if required
     if disassemble_code:
         print("\tInit:")
-        for i, c in enumerate(code = runtime.get_kernel_code(init_kernel)):
+        for i, c in enumerate(runtime.get_kernel_code(init_kernel)):
             print(f"\t\t{i * 4} : {backend.disassemble(c)}")
 
         print("\\tSimulation:")
@@ -133,12 +133,14 @@ def simulate_fenn(device, num_cores, num_neurons=2048, num_timesteps=1000, dense
     # Allocate memory for model
     runtime.allocate()
 
+    zero_and_push(neuron_pop.spike_sink, runtime)
+    seed_and_push(rng_init.seed, runtime)
+
     # Copy connectivity
     if dense:
         copy_and_push(conn, syn_pop.weight, runtime)
     else:
         copy_and_push(np.concatenate(conn, axis=1), syn_pop.weight, runtime)
-
 
     # Set init instructions
     print("\tInitialising")
@@ -193,7 +195,7 @@ backend.init_logging(log_appender, backend.PlogSeverity.INFO)
 
 plot = True
 device = False
-num_cores = 1
+num_cores = 2
 with open(f"throughput_{device}_perf.csv", "w") as csv_file:
     csv_writer = csv.writer(csv_file, delimiter=",")
     
@@ -203,10 +205,10 @@ with open(f"throughput_{device}_perf.csv", "w") as csv_file:
 
     # Build configs
     #configs = [(e, True, 0.1) for e in range(1024, 25601, 1024)] 
-    configs = [(e, True, 0.1) for e in range(1024, 2049, 1024)] 
+    configs = [(e, True, 0.1) for e in range(1024, 4097, 1024)] 
     
     if plot:
-        fig, axes = plt.subplots(2, len(configs), sharex="col")
+        fig, axes = plt.subplots(2, len(configs), sharex="col", squeeze=False)
     
     # Loop through configurations
     for j, (num_neurons, use_dram_for_weights, probability_connection) in enumerate(configs):
