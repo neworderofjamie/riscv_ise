@@ -1885,10 +1885,6 @@ void DelayEventPropagationProcess::updateCompatibleMemSpace(std::shared_ptr<cons
 RNGInitProcess::RNGInitProcess(Private, Frontend::VariablePtr seed, const std::string &name)
 :   Frontend::RNGInitProcess(Private(), seed, name)
 {
-    if(getSeed()->getShape().size() != 2) {
-        throw std::runtime_error("RNG init process requires two dimensional seed");
-    }
-
     if(getSeed()->getType().getSize() != 2) {
         throw std::runtime_error("On FeNN, RNG init process seed values must be 16-bit");
     }

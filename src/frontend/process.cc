@@ -317,6 +317,10 @@ RNGInitProcess::RNGInitProcess(Private, VariablePtr seed, const std::string &nam
     if(m_Seed == nullptr) {
         throw std::runtime_error("RNG init process requires seed");
     }
+
+    if(getSeed()->getShape().size() != 2) {
+        throw std::runtime_error("RNG init process requires two dimensional seed");
+    }
 }
 //----------------------------------------------------------------------------
 std::vector<std::shared_ptr<const State>> RNGInitProcess::getAllState() const
@@ -343,7 +347,7 @@ void RNGInitProcess::updateCompatibleSplitDimensions(std::shared_ptr<const State
     assert(state == getSeed());
 
     // Seed should be split along device axis
-    compatibleSplitDimensions &= (1 << 0);
+    compatibleSplitDimensions &= (1 << 1);
 
     // No need to index - seed is backend-specific size
     compatibleIndexDimensions = 0;
