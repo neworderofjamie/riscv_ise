@@ -423,6 +423,12 @@ copy_and_push(quantise(output_conn, layer_weight_fractional_bits[4], percentile=
 output_num_spikes_views = get_views(runtime, populations[-1].num_spikes)
 
 if args.live:
+    # Configure downsampling
+    runtime.downsampler.x_scale = 0.1
+    runtime.downsampler.y_scale = 0.1
+    runtime.set_polarity_control(True, True, False)
+    runtime.set_core_range(last_pre_core_0, first_pre_core_1)
+
     # Configure biases and ERC
     runtime.genx320.set_bias_low()
     runtime.genx320.enable_erc(20000.0)
