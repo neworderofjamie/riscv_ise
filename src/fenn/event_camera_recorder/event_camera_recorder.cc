@@ -133,7 +133,11 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
         LOGW << bufferOverflowCount << " events overflowed buffer";
     }
 
+    
     // Save event data
+    std::ofstream eventFile("core_" + std::to_string(coreID) + "_events.bin", 
+                            std::ios::out | std::ios_base::binary);
+    eventFile.write(reinterpret_cast<char*>(eventData.data()), eventData.size() * sizeof(uint16_t));
 }
 }
 
