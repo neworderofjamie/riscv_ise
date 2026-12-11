@@ -94,12 +94,8 @@ GenX320::GenX320(EventFormat eventFormat, const std::string &gpioUIOName,
                                        });
     
     // Packet size
-    {
-        uint32_t raw = readReg<MipiCsi::Ctrl>();
-        raw = (raw & ~(0x3FFF << 16)) | (0x1000 << 16);
-        writeReg<MipiCsi::Ctrl>(raw);
-    }
-
+    writeRegFields<MipiCsi::Ctrl>([](auto &s){ s.pkt_size = 0x1000; });
+    
     // EDF output interface control – start_of_frame_timeout
     writeRegFields<EDF::OutputInterfaceControl>([](auto &s){ s.start_of_frame_timeout = 0x271; });
     
