@@ -98,8 +98,10 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
         barrier.wait();
 
         LOGI << "Running " << readyFlagPtr;
-        deviceControl->setEnabled(true);
-    
+        if(coreID == 0) {
+            deviceControl->setEnabled(true);
+        }
+
         // Wait until ready flag
         if(device.waitOnNonZero(0)) {
             LOGD_FENN_BACKEND << "Done";
