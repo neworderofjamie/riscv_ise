@@ -318,36 +318,64 @@ void GenX320::enableERC(double eventsPerSecond)
     // Set event count target
     writeReg<ERC::TdTargetEventCount>(count);
 
-    // Disable pipeline, then bypass mode
+    // First force hold mode to flush ERC in case it is processing an event period
     writeRegFields<ERC::PipelineControl>([](auto &s)
                                          {
                                              s.enable = 0;
                                              s.drop_nbackpressure = 0;
                                              s.bypass = 0;
                                          });
+                                
+    // Switch to bypass mode while setting configuration
     writeRegFields<ERC::PipelineControl>([](auto &s)
                                          {
                                              s.enable = 1;
                                              s.bypass = 1;
                                          });
     
-    // Power up SRAM
+    // SRAM dfifo powerup
     writeRegFields<SRAM::InitN>([](auto &s){ s.erc_dl_initn = 1; });
     writeRegFields<SRAM::Pd1>([](auto &s){ s.erc_dl_pd = 0; });
     
-    // Ref period
-    writeReg<ERC::RefPeriodFlavor>((1 << 16) | (ERCRefPeriodDefault & 0x3FF));
-    
+    // Check SRAM has powered up
+    const bool ercDLOk = (!readRegFields<SRAM::Pd1>().erc_dl_pd
+                          && readRegFields<SRAM::InitN>().erc_dl_initn);
+    if(!ercDLOk) {
+        throw std::runtime_error("SRAM not powered up");
+    }
+
     // Flush bypass disable
     writeRegFields<ERC::DelayFifoFlushAndBypass>([](auto &s){ s.en = 0; });
     
+    // Ref period
+    writeRegFields<ERC::RefPeriodFlavor>([](auto &s)
+                                         {
+                                             s.avg_drop_rate_delayed = 1;
+                                             s.reference_period = (ERCRefPeriodDefault & 0x3FF);
+                                         }, true);
+    
+    
     // Monitoring - avg_drop_rate | in_td_cnt | erc_td_evt_cnt
-    writeReg<ERC::MonitoringEventControl>((1 << 1) | (1 << 2) | (1 << 9));
+    writeRegFields<ERC::MonitoringEventControl>([](auto &s)
+                                                {
+                                                    s.avg_drop_rate_en = 1;
+                                                    s.in_td_cnt_en = 1;
+                                                    s.erc_td_evt_cnt_en = 1;
+                                                });
+    
+    if(!readRegFields<ERC::AhvtDroppingControl>().status) {
+        throw std::runtime_error("Dropping control not enabled");
+    }
     
     // Dropping control - t_dropping_en + drop_all threshold
-    writeReg<ERC::AhvtDroppingControl>((1 << 2) | (512 << 4));
-    
-    // No reset of tdrop counter
+    writeRegFields<ERC::AhvtDroppingControl>([](auto &s)
+                                                {
+                                                    s.t_dropping_en = 1;
+                                                    s.drop_all_td_when_drop_geq = 512;
+                                                });
+
+    // Do not reset tdrop counter between event periods, since it mostly
+	// preserves events at the beginning of the lines.
     writeRegFields<ERC::ResetTdropCounterOnMtagFirst>([](auto &s){ s.en = 0; });
     
     // Disable bypass

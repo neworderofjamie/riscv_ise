@@ -129,7 +129,7 @@ private:
     }
 
     template<typename S, typename F>
-    void writeRegFields(F updateFields, int numRetries = 3)
+    void writeRegFields(F updateFields, bool zero = false, int numRetries = 3)
     {
         // Check register struct is 32-bit
         static_assert(sizeof(S) <= 4, "Register structs must be less than 4 bytes");
@@ -141,8 +141,14 @@ private:
             uint32_t r;
         } regView;
 
-        // Read current value into raw
-        regView.r = readReg(S::address);
+        // If zero, zero initial value
+        if(zero) {
+            regView.r = 0;
+        }
+        // Otherwise, read current value into raw
+        else {
+            regView.r = readReg(S::address);
+        }
 
         // Allow user to update struct fields
         updateFields(regView.s);
