@@ -7,7 +7,7 @@ from enum import IntEnum
 from pyfenn.models import SparseLinear, Memset
 from pyfenn.utils import PythonLogAppender
 
-from pyfenn.utils import (build_sparse_connectivity, build_spike_array,
+from pyfenn.utils import (build_sparse_connectivity, build_spike_array, ceil_divide,
                           copy_and_push, generate_one_to_one, get_views, 
                           pull_spikes, zero_and_push)
 
@@ -30,7 +30,7 @@ class CUBALIF:
         alpha = np.exp(-1.0 / tau_m)
 
         self.v = backend.Variable(self.shape, dtype, name=f"{name}_V")
-        self.i = backend.Variable(self.shape, "s10_5_sat_t", name=f"{name}_I")
+        self.i = backend.Variable(self.shape, "s6_9_sat_t", name=f"{name}_I")
         channel = backend.EventChannel(self.shape, name=f"{name}_out_spikes")
         self.spike_sink = channel.sink
         self.out_spikes = channel.source
@@ -115,8 +115,8 @@ MACRO_PIXEL_SIZE = INPUT_SIZE // KERNEL_SIZE
 # Size of (square) detector layer 
 DETECTOR_SIZE = MACRO_PIXEL_SIZE - 2
 
-INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS = 5
-INPUT_MACRO_PIXEL_WEIGHT = int(round(0.8 * 2**INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS))
+INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS = 9
+INPUT_MACRO_PIXEL_WEIGHT = int(round(0.8 / 2.56 * 2**INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS))
 
 MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS = 5
 MACRO_PIXEL_DETECTOR_EXC_WEIGHT = int(round(1.0 * 2**MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS))
@@ -127,7 +127,7 @@ NUM_TIMESTEPS_PER_FRAME = 33
 
 OUTPUT_SCALE = 12
 FLOW_PERSISTENCE = 0.995
-OUTPUT_VECTOR_SCALE = 2.0
+OUTPUT_VECTOR_SCALE = 1.0
 
 # Loop through macro pixels
 macro_pixel_detector_exc_inds = []
@@ -136,7 +136,7 @@ for yi in range(MACRO_PIXEL_SIZE):
         row_inds = []
 
         # If we're not in the border of the macro pixel layer
-        if xi >= 1 and xi < (MACRO_PIXEL_SIZE - 1) and  yi >= 1 and yi < (MACRO_PIXEL_SIZE - 1):
+        if xi >= 1 and xi < (MACRO_PIXEL_SIZE - 1) and yi >= 1 and yi < (MACRO_PIXEL_SIZE - 1):
             xj = (xi - 1) * len(Detector)
             yj = yi - 1
 
@@ -147,12 +147,15 @@ for yi in range(MACRO_PIXEL_SIZE):
             row_inds.append(xj + Detector.DOWN + (yj * DETECTOR_SIZE * len(Detector)))
 
         # Convert row lists to numpy and add to 
-        macro_pixel_detector_exc_inds.append(np.asarray(row_inds, dtype=int))
+        row_inds = np.asarray(row_inds, dtype=int)
+        assert np.all(row_inds >= 0)
+        assert np.all(row_inds < (DETECTOR_SIZE * DETECTOR_SIZE * len(Detector)))
+        macro_pixel_detector_exc_inds.append(row_inds)
 
 # Loop through macro pixels
 macro_pixel_detector_inh_inds = []
 for yi in range(MACRO_PIXEL_SIZE):
-    for xi in range(MACRO_PIXEL_SIZE):        
+    for xi in range(MACRO_PIXEL_SIZE):
         # Create inhibitory connection to 'left' detector associated with macropixel one to right
         row_inds = []
         if xi < (MACRO_PIXEL_SIZE - 2) and yi >= 1 and yi < (MACRO_PIXEL_SIZE - 1):
@@ -179,19 +182,24 @@ for yi in range(MACRO_PIXEL_SIZE):
             row_inds.append(xj + Detector.DOWN + (yj * DETECTOR_SIZE * len(Detector)))
     
         # Convert row lists to numpy and add to 
-        macro_pixel_detector_inh_inds.append(np.asarray(row_inds, dtype=int))
+        row_inds = np.asarray(row_inds, dtype=int)
+        assert np.all(row_inds >= 0)
+        assert np.all(row_inds < (DETECTOR_SIZE * DETECTOR_SIZE * len(Detector)))
+        macro_pixel_detector_inh_inds.append(row_inds)
 
+num_macro_pixel_sparse_connectivity_bits = int(np.ceil(np.log2(ceil_divide(MACRO_PIXEL_SIZE * MACRO_PIXEL_SIZE, 32)))) + 1
+num_detector_sparse_connectivity_bits = int(np.ceil(np.log2(ceil_divide(DETECTOR_SIZE * DETECTOR_SIZE * len(Detector), 32)))) + 1
 
 input_to_macro_pixel_inds = generate_one_to_one(MACRO_PIXEL_SIZE * MACRO_PIXEL_SIZE)
 input_to_macro_pixel_conn = build_sparse_connectivity([input_to_macro_pixel_inds],
                                                       INPUT_MACRO_PIXEL_WEIGHT,
-                                                      14 - INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS)
+                                                      num_macro_pixel_sparse_connectivity_bits)
 macro_pixel_detector_exc_conn = build_sparse_connectivity([macro_pixel_detector_exc_inds], 
                                                           MACRO_PIXEL_DETECTOR_EXC_WEIGHT, 
-                                                          14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS)
+                                                          num_detector_sparse_connectivity_bits)
 macro_pixel_detector_inh_conn = build_sparse_connectivity([macro_pixel_detector_inh_inds], 
                                                           MACRO_PIXEL_DETECTOR_INH_WEIGHT, 
-                                                          14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS)
+                                                          num_detector_sparse_connectivity_bits)
 
 parser = ArgumentParser("Optic flow demo")
 parser.add_argument("--device", action="store_true", help="Run model on FeNN hardware")
@@ -212,14 +220,10 @@ else:
     # **NOTE** prophesee compressed hdf5 load is incredible annoying to setup!
     courtyard_data = np.load("courtyard.npy")
 
-    # First couple of ms contain crap so throw away
-    lose_early_mask = (courtyard_data["t"] > 1000)
-    courtyard_data = courtyard_data[lose_early_mask]
-
     # Only keep on events
     courtyard_data = courtyard_data[courtyard_data["p"]]
     
-    # Downsample
+    # Downsample to macro-pixel resolution
     courtyard_data["x"] //= KERNEL_SIZE
     courtyard_data["y"] //= KERNEL_SIZE
 
@@ -234,19 +238,16 @@ else:
     events_per_frame = np.cumsum(events_per_frame)
     timestep_events = np.split(courtyard_data, events_per_frame)
     
-    # **YUCK** remove final empty frame
+    # **YUCK** remove first and final empty frame
     assert(len(timestep_events[-1]) == 0)
-    timestep_events = timestep_events[:-1]
+    timestep_events = timestep_events[1:-1]
 
     # **YUCK** truncate events
     timestep_events = [e[:min(len(e), 20000)] for e in timestep_events]
 
-    print(timestep_events[0][:10])
-    
-    # Turn each frame into a spike array
-    # **NOTE** we use POT shape to build flat spike indices
-    courtyard_frames = [build_spike_array((e["t"] // 1000) - (33 * i), 
-                                          np.ravel_multi_index((e["x"], e["y"]), 
+    # Turn each frame into a spike array **NOTE** i+1 as we removed first frame
+    courtyard_frames = [build_spike_array((e["t"] // 1000) - (33 * (i + 1)), 
+                                          np.ravel_multi_index((e["y"], e["x"]), 
                                           (MACRO_PIXEL_SIZE, MACRO_PIXEL_SIZE)))
                         for i, e in enumerate(timestep_events)]
     
@@ -265,16 +266,16 @@ detector_pop = CUBALIFIE(backend, (DETECTOR_SIZE * DETECTOR_SIZE * len(Detector)
                          v_thresh=10.0, num_timesteps=NUM_TIMESTEPS_PER_FRAME, name="Detector")
 
 # Synapses
-downsample_pop = SparseLinear(backend, event_input, macro_pixel_pop.i, weight_dtype="s10_5_sat_t", 
-                              max_row_length=32, num_sparse_connectivity_bits=14 - INPUT_MACRO_PIXEL_WEIGHT_FRACTIONAL_BITS,
+downsample_pop = SparseLinear(backend, event_input, macro_pixel_pop.i, weight_dtype="s6_9_sat_t", 
+                              max_row_length=32, num_sparse_connectivity_bits=num_macro_pixel_sparse_connectivity_bits,
                               name="EventCamMacroPixel")
 macro_pixel_detector_exc_pop = SparseLinear(backend, macro_pixel_pop.out_spikes, 
                                             detector_pop.i_exc, weight_dtype="s10_5_sat_t", max_row_length=macro_pixel_detector_exc_conn[0].shape[1],
-                                            num_sparse_connectivity_bits=14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS, 
+                                            num_sparse_connectivity_bits=num_detector_sparse_connectivity_bits, 
                                             name="MacroPixelDetectorExc")
 macro_pixel_detector_inh_pop = SparseLinear(backend, macro_pixel_pop.out_spikes, 
                                             detector_pop.i_inh, weight_dtype="s10_5_sat_t", max_row_length=macro_pixel_detector_inh_conn[0].shape[1],
-                                            num_sparse_connectivity_bits=14 - MACRO_PIXEL_DETECTOR_WEIGHT_FRACTIONAL_BITS, 
+                                            num_sparse_connectivity_bits=num_detector_sparse_connectivity_bits, 
                                             name="MacroPixelDetectorInh")
 
 # Initialisation
@@ -301,7 +302,7 @@ sim_kernel = backend.SimulationLoopKernel(
     [], [])
 
 # Create runtime
-runtime_params = {}
+runtime_params = {"neuron_update_rounding_mode": backend.RoundingMode.NEAREST}
 runtime = (backend.RuntimeHW([init_kernel, sim_kernel], 1, **runtime_params) if args.device 
            else backend.RuntimeSim([init_kernel, sim_kernel], 1, **runtime_params))
 
@@ -354,14 +355,15 @@ assert not args.device
 input_spike_views = get_views(runtime, event_input)
 
 # **TEMP** run 10 frames
-for f in courtyard_frames:
+for i, f in enumerate(courtyard_frames):
+    print(f"{i}/{len(courtyard_frames)}")
     # Copy data to array host pointer
     input_spike_views[0][:len(f)] = f
     runtime.push_state_to_device(event_input)
 
     # Simulate
     runtime.run(sim_kernel)
-    #print(f"Number of router buffer overflows {runtime.slave_buffer_overflow}")
+    #print(f"\tNumber of router buffer overflows {runtime.slave_buffer_overflow}")
     # Get detector spikes
     # **TODO** asynchronous loop
     detector_spikes = pull_spikes(NUM_TIMESTEPS_PER_FRAME + 1, detector_pop.spike_sink, runtime)
@@ -371,12 +373,25 @@ for f in courtyard_frames:
     # Unravel to get x, y and detector
     detector_spike_ids = np.unravel_index(detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, len(Detector)))
 
+    # Split detector into direction and polarity
+    output_direction = (detector_spike_ids[2] & 0x2) >> 1
+    output_polarity = (detector_spike_ids[2] & 0x1)
+    output_positive = (output_polarity == 0)
+    output_negative = (output_polarity == 1)
+    positive_detector_spike_ids = (detector_spike_ids[0][output_positive], detector_spike_ids[1][output_positive], output_direction[output_positive])
+    negative_detector_spike_ids = (detector_spike_ids[0][output_negative], detector_spike_ids[1][output_negative], output_direction[output_negative])
+    
+    # Count positive and negative spikes in each output channel
+    positive_detector_sum = np.histogramdd(positive_detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, 2))[0]
+    negative_detector_sum = np.histogramdd(negative_detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, 2))[0]
     # Split detector channel into horizontal/vertical and polarity
-    output_channel = (detector_spike_ids[2] & 0x2) >> 1
-    output_polarity = (2 * (detector_spike_ids[2] & 0x1)) - 1
+    #output_channel = (detector_spike_ids[2] & 0x2) >> 1
+    #output_polarity = (2 * (detector_spike_ids[2] & 0x1)) - 1
+    
     #print(np.sum(output_polarity))
     # Make vectorised update
-    output[detector_spike_ids[0], detector_spike_ids[1], output_channel] += output_polarity
+    #output[detector_spike_ids[0], detector_spike_ids[1], output_channel] += output_polarity
+    output += (positive_detector_sum - negative_detector_sum)
     output *= FLOW_PERSISTENCE
 
     # Scale output to render size
@@ -391,3 +406,4 @@ for f in courtyard_frames:
                      (255, 255, 255))
     cv2.imshow("Output", output_image)
     cv2.waitKey(1)
+
