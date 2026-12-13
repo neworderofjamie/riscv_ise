@@ -317,12 +317,27 @@ else:
         elif args.num_cores == 2:
             # Build array from spike event IDs which need to be send to core 0
             core0_mask = (event_ids <= last_pre_core_0)
-            core0_spike_array = build_spike_array(event_frame_times[core0_mask], event_ids[core0_mask])
+            core0_event_frame_times = event_frame_times[core0_mask]
+            core0_event_ids = event_ids[core0_mask]
+
+            # **YUCK** truncate events
+            core0_event_ids = core0_event_ids[:min(len(core0_event_ids), 20000)]
+            core0_event_frame_times = core0_event_frame_times[:min(len(core0_event_frame_times), 20000)]
+
+            core0_spike_array = build_spike_array(core0_event_frame_times, core0_event_ids)
             
             # Build array from spike event IDs which need to be send to core 1
             core1_mask = (event_ids >= first_pre_core_1)
-            core1_spike_array = build_spike_array(event_frame_times[core1_mask], 
-                                                  event_ids[core1_mask] - first_pre_core_1)
+            core1_event_frame_times = event_frame_times[core1_mask]
+            core1_event_ids = event_ids[core1_mask] - first_pre_core_1
+
+            # **YUCK** truncate events
+            core1_event_ids = core1_event_ids[:min(len(core1_event_ids), 20000)]
+            core1_event_frame_times = core1_event_frame_times[:min(len(core1_event_frame_times), 20000)]
+
+            core1_spike_array = build_spike_array(core1_event_frame_times, core1_event_ids)
+
+            # Update max spike count and add spike arrays to list
             max_events_per_frame = max(max_events_per_frame, len(core0_spike_array), len(core1_spike_array))
             courtyard_frames.append((core0_spike_array, core1_spike_array))
         else:
@@ -343,7 +358,8 @@ detector_pop = CUBALIFIE(backend, (NUM_DETECTORS,),
 
 # Synapses
 downsample_pop = SparseLinear(backend, event_input, macro_pixel_pop.i, weight_dtype="s6_9_sat_t", 
-                              max_row_length=32, num_sparse_connectivity_bits=num_macro_pixel_sparse_connectivity_bits,
+                              max_row_length=sum(c.shape[1] for c in input_to_macro_pixel_conn), 
+                              num_sparse_connectivity_bits=num_macro_pixel_sparse_connectivity_bits,
                               name="EventCamMacroPixel")
 macro_pixel_detector_exc_pop = SparseLinear(backend, macro_pixel_pop.out_spikes, 
                                             detector_pop.i_exc, weight_dtype="s10_5_sat_t", 
