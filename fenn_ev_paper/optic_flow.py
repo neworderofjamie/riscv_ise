@@ -9,7 +9,7 @@ from pyfenn.utils import PythonLogAppender
 
 from pyfenn.utils import (build_sparse_connectivity, build_spike_array, ceil_divide,
                           copy_and_push, generate_one_to_one, get_views, 
-                          pull_spikes, zero_and_push)
+                          pull_spikes, split_sparse_connectivity, zero_and_push)
 
 # Enumeration of the detectors in the output layer of model
 class Detector(IntEnum):
@@ -125,12 +125,15 @@ MACRO_PIXEL_DETECTOR_INH_WEIGHT = int(round(-0.5 * 2**MACRO_PIXEL_DETECTOR_WEIGH
 # Number of timesteps to run between updating visualisation
 NUM_TIMESTEPS_PER_FRAME = 33
 
+NUM_MACRO_PIXELS = MACRO_PIXEL_SIZE * MACRO_PIXEL_SIZE
+NUM_DETECTORS = DETECTOR_SIZE * DETECTOR_SIZE * len(Detector)
+
 OUTPUT_SCALE = 12
 FLOW_PERSISTENCE = 0.995**NUM_TIMESTEPS_PER_FRAME
 OUTPUT_VECTOR_SCALE = 2.0
 
 # Loop through macro pixels
-macro_pixel_detector_exc_inds = []
+macro_pixel_detector_exc_conn = []
 for yi in range(MACRO_PIXEL_SIZE):
     for xi in range(MACRO_PIXEL_SIZE):
         row_inds = []
@@ -149,11 +152,11 @@ for yi in range(MACRO_PIXEL_SIZE):
         # Convert row lists to numpy and add to 
         row_inds = np.asarray(row_inds, dtype=int)
         assert np.all(row_inds >= 0)
-        assert np.all(row_inds < (DETECTOR_SIZE * DETECTOR_SIZE * len(Detector)))
-        macro_pixel_detector_exc_inds.append(row_inds)
+        assert np.all(row_inds < NUM_DETECTORS)
+        macro_pixel_detector_exc_conn.append(row_inds)
 
 # Loop through macro pixels
-macro_pixel_detector_inh_inds = []
+macro_pixel_detector_inh_conn = []
 for yi in range(MACRO_PIXEL_SIZE):
     for xi in range(MACRO_PIXEL_SIZE):
         # Create inhibitory connection to 'left' detector associated with macropixel one to right
@@ -184,28 +187,82 @@ for yi in range(MACRO_PIXEL_SIZE):
         # Convert row lists to numpy and add to 
         row_inds = np.asarray(row_inds, dtype=int)
         assert np.all(row_inds >= 0)
-        assert np.all(row_inds < (DETECTOR_SIZE * DETECTOR_SIZE * len(Detector)))
-        macro_pixel_detector_inh_inds.append(row_inds)
-
-num_macro_pixel_sparse_connectivity_bits = int(np.ceil(np.log2(ceil_divide(MACRO_PIXEL_SIZE * MACRO_PIXEL_SIZE, 32)))) + 1
-num_detector_sparse_connectivity_bits = int(np.ceil(np.log2(ceil_divide(DETECTOR_SIZE * DETECTOR_SIZE * len(Detector), 32)))) + 1
-
-input_to_macro_pixel_inds = generate_one_to_one(MACRO_PIXEL_SIZE * MACRO_PIXEL_SIZE)
-input_to_macro_pixel_conn = build_sparse_connectivity([input_to_macro_pixel_inds],
-                                                      INPUT_MACRO_PIXEL_WEIGHT,
-                                                      num_macro_pixel_sparse_connectivity_bits)
-macro_pixel_detector_exc_conn = build_sparse_connectivity([macro_pixel_detector_exc_inds], 
-                                                          MACRO_PIXEL_DETECTOR_EXC_WEIGHT, 
-                                                          num_detector_sparse_connectivity_bits)
-macro_pixel_detector_inh_conn = build_sparse_connectivity([macro_pixel_detector_inh_inds], 
-                                                          MACRO_PIXEL_DETECTOR_INH_WEIGHT, 
-                                                          num_detector_sparse_connectivity_bits)
+        assert np.all(row_inds < NUM_DETECTORS)
+        macro_pixel_detector_inh_conn.append(row_inds)
 
 parser = ArgumentParser("Optic flow demo")
 parser.add_argument("--device", action="store_true", help="Run model on FeNN hardware")
 parser.add_argument("--time", action="store_true", help="Record detailed timings using performance counters")
+parser.add_argument("--num-cores", type=int, default=1, help="Number of cores to split ")
 parser.add_argument("--disassemble", action="store_true", help="Disassemble generated code")
 args = parser.parse_args()
+
+# Use backend helper to determine how connectivity will be split
+num_macro_pixel_per_core = [backend.get_split_dimension((NUM_MACRO_PIXELS,), c, 0, args.num_cores, 32)
+                           for c in range(args.num_cores)]
+num_detector_per_core = [backend.get_split_dimension((NUM_DETECTORS,), c, 0, args.num_cores, 32)
+                           for c in range(args.num_cores)]
+
+# Determine number of sparse connectivity bits required to index each population
+num_macro_pixel_sparse_connectivity_bits = int(np.ceil(np.log2(ceil_divide(max(num_macro_pixel_per_core), 32)))) + 1
+num_detector_sparse_connectivity_bits = int(np.ceil(np.log2(ceil_divide(max(num_detector_per_core), 32)))) + 1
+
+# Calculate edges
+# **TODO** this really could go in split
+macro_pixel_splits = np.cumsum(num_macro_pixel_per_core)[:-1]
+detector_splits = np.cumsum(num_detector_per_core)[:-1]
+
+# Generate one-to-one connectivity from input to macro-pixels
+# **NOTE** downsampling happens in hardware / the code below
+input_to_macro_pixel_conn = generate_one_to_one(NUM_MACRO_PIXELS)
+
+# Split connectivity between cores
+input_to_macro_pixel_conn = split_sparse_connectivity(input_to_macro_pixel_conn, macro_pixel_splits)
+macro_pixel_detector_exc_conn = split_sparse_connectivity(macro_pixel_detector_exc_conn, detector_splits)
+macro_pixel_detector_inh_conn = split_sparse_connectivity(macro_pixel_detector_inh_conn, detector_splits)
+
+# Build packed connectivity
+input_to_macro_pixel_conn = build_sparse_connectivity(input_to_macro_pixel_conn,
+                                                      INPUT_MACRO_PIXEL_WEIGHT,
+                                                      num_macro_pixel_sparse_connectivity_bits)
+macro_pixel_detector_exc_conn = build_sparse_connectivity(macro_pixel_detector_exc_conn, 
+                                                          MACRO_PIXEL_DETECTOR_EXC_WEIGHT, 
+                                                          num_detector_sparse_connectivity_bits)
+macro_pixel_detector_inh_conn = build_sparse_connectivity(macro_pixel_detector_inh_conn, 
+                                                          MACRO_PIXEL_DETECTOR_INH_WEIGHT, 
+                                                          num_detector_sparse_connectivity_bits)
+
+for i in range(args.num_cores):
+    print(f"Core {i}")
+    print(f"\tNum macro pixels:{num_macro_pixel_per_core[i]}, Num detectors: {num_detector_per_core[i]}")
+
+if args.num_cores == 1:
+    input_size = NUM_MACRO_PIXELS
+elif args.num_cores == 2:
+    # **YUCK** figure out where the INPUT should be split to match the postsynaptic split
+    last_pre_core_0 = next((len(input_to_macro_pixel_conn[0]) -1 - i) 
+                           for i, r in enumerate(reversed(input_to_macro_pixel_conn[0]))
+                           if np.any(r != 0))
+    first_pre_core_1 = next(i for i, r in enumerate(input_to_macro_pixel_conn[1])
+                            if np.any(r != 0))
+    print(f"Last input neuron on core 0 = {last_pre_core_0}")
+    print(f"First input neuron on core 1 = {first_pre_core_1}")
+
+    # Slice up input weights
+    input_to_macro_pixel_conn[0] = input_to_macro_pixel_conn[0][:last_pre_core_0 + 1]
+    input_to_macro_pixel_conn[1] = input_to_macro_pixel_conn[1][first_pre_core_1:]
+
+    # **YUCK** pad to maximum number of rows
+    input_size = max(input_to_macro_pixel_conn[0].shape[0], 
+                     input_to_macro_pixel_conn[1].shape[0])
+    input_to_macro_pixel_conn[0] = np.pad(input_to_macro_pixel_conn[0], 
+                                          ((0, input_size - input_to_macro_pixel_conn[0].shape[0]), (0, 0)))
+    input_to_macro_pixel_conn[1] = np.pad(input_to_macro_pixel_conn[1], 
+                                          ((0, input_size - input_to_macro_pixel_conn[1].shape[0]), (0, 0)))
+else:
+    assert False
+
+print(f"Input size: {input_size}")
 
 log_appender = backend.ConsoleAppender()
 backend.init_logging(log_appender, backend.PlogSeverity.DEBUG)
@@ -242,26 +299,45 @@ else:
     assert(len(timestep_events[-1]) == 0)
     timestep_events = timestep_events[1:-1]
 
-    # **YUCK** truncate events
-    timestep_events = [e[:min(len(e), 20000)] for e in timestep_events]
+    # Loop through frames
+    courtyard_frames = []
+    max_events_per_frame = 0
+    for i, e in enumerate(timestep_events):
+        event_ids = np.ravel_multi_index((e["y"], e["x"]), (MACRO_PIXEL_SIZE, MACRO_PIXEL_SIZE))
+        event_frame_times = (e["t"] // 1000) - (33 * (i + 1))
+        if args.num_cores == 1:
+            # **YUCK** truncate events
+            event_ids = event_ids[:min(len(event_ids), 20000)]
+            event_frame_times = event_frame_times[:min(len(event_frame_times), 20000)]
+            
+            # Build spike array and add to list
+            spike_array = build_spike_array(event_frame_times, event_ids)
+            max_events_per_frame = max(max_events_per_frame, len(spike_array))
+            courtyard_frames.append((spike_array,))
+        elif args.num_cores == 2:
+            # Build array from spike event IDs which need to be send to core 0
+            core0_mask = (event_ids <= last_pre_core_0)
+            core0_spike_array = build_spike_array(event_frame_times[core0_mask], event_ids[core0_mask])
+            
+            # Build array from spike event IDs which need to be send to core 1
+            core1_mask = (event_ids >= first_pre_core_1)
+            core1_spike_array = build_spike_array(event_frame_times[core1_mask], 
+                                                  event_ids[core1_mask] - first_pre_core_1)
+            max_events_per_frame = max(max_events_per_frame, len(core0_spike_array), len(core1_spike_array))
+            courtyard_frames.append((core0_spike_array, core1_spike_array))
+        else:
+            assert False
 
-    # Turn each frame into a spike array **NOTE** i+1 as we removed first frame
-    courtyard_frames = [build_spike_array((e["t"] // 1000) - (33 * (i + 1)), 
-                                          np.ravel_multi_index((e["y"], e["x"]), 
-                                          (MACRO_PIXEL_SIZE, MACRO_PIXEL_SIZE)))
-                        for i, e in enumerate(timestep_events)]
-    
     # Count maximum events per frame and build event source buffer
-    max_events_per_frame = max(len(f) for f in courtyard_frames)
     print(f"Max events per frame: {max_events_per_frame}")
-    event_input = backend.EventSourceBuffer((MACRO_PIXEL_SIZE * MACRO_PIXEL_SIZE,), max_events_per_frame, name="input_events")
+    event_input = backend.EventSourceBuffer((input_size,), max_events_per_frame, name="input_events")
 
 
 # Neurons
-macro_pixel_pop = CUBALIF(backend, (MACRO_PIXEL_SIZE * MACRO_PIXEL_SIZE,), 
+macro_pixel_pop = CUBALIF(backend, (NUM_MACRO_PIXELS,), 
                           tau_m=20.0, tau_syn=5.0, v_thresh=10.0, name="MacroPixel")
 
-detector_pop = CUBALIFIE(backend, (DETECTOR_SIZE * DETECTOR_SIZE * len(Detector),), 
+detector_pop = CUBALIFIE(backend, (NUM_DETECTORS,), 
                          tau_m=20.0, tau_syn_exc=25.0, tau_syn_inh=50.0, 
                          v_thresh=10.0, num_timesteps=NUM_TIMESTEPS_PER_FRAME, name="Detector")
 
@@ -270,11 +346,13 @@ downsample_pop = SparseLinear(backend, event_input, macro_pixel_pop.i, weight_dt
                               max_row_length=32, num_sparse_connectivity_bits=num_macro_pixel_sparse_connectivity_bits,
                               name="EventCamMacroPixel")
 macro_pixel_detector_exc_pop = SparseLinear(backend, macro_pixel_pop.out_spikes, 
-                                            detector_pop.i_exc, weight_dtype="s10_5_sat_t", max_row_length=macro_pixel_detector_exc_conn[0].shape[1],
+                                            detector_pop.i_exc, weight_dtype="s10_5_sat_t", 
+                                            max_row_length=sum(c.shape[1] for c in macro_pixel_detector_exc_conn),
                                             num_sparse_connectivity_bits=num_detector_sparse_connectivity_bits, 
                                             name="MacroPixelDetectorExc")
 macro_pixel_detector_inh_pop = SparseLinear(backend, macro_pixel_pop.out_spikes, 
-                                            detector_pop.i_inh, weight_dtype="s10_5_sat_t", max_row_length=macro_pixel_detector_inh_conn[0].shape[1],
+                                            detector_pop.i_inh, weight_dtype="s10_5_sat_t", 
+                                            max_row_length=sum(c.shape[1] for c in macro_pixel_detector_inh_conn),
                                             num_sparse_connectivity_bits=num_detector_sparse_connectivity_bits, 
                                             name="MacroPixelDetectorInh")
 
@@ -303,8 +381,8 @@ sim_kernel = backend.SimulationLoopKernel(
 
 # Create runtime
 runtime_params = {"neuron_update_rounding_mode": backend.RoundingMode.NEAREST}
-runtime = (backend.RuntimeHW([init_kernel, sim_kernel], 1, **runtime_params) if args.device 
-           else backend.RuntimeSim([init_kernel, sim_kernel], 1, **runtime_params))
+runtime = (backend.RuntimeHW([init_kernel, sim_kernel], args.num_cores, **runtime_params) if args.device 
+           else backend.RuntimeSim([init_kernel, sim_kernel], args.num_cores, **runtime_params))
 
 
 # Disassemble if required
@@ -355,10 +433,12 @@ assert not args.device
 input_spike_views = get_views(runtime, event_input)
 
 # **TEMP** run 10 frames
+detector_offsets = np.concatenate(([0], detector_splits))
 for i, f in enumerate(courtyard_frames):
     print(f"{i}/{len(courtyard_frames)}")
     # Copy data to array host pointer
-    input_spike_views[0][:len(f)] = f
+    for a, v in zip(f, input_spike_views):
+        v[:len(a)] = a
     runtime.push_state_to_device(event_input)
 
     # Simulate
@@ -367,8 +447,7 @@ for i, f in enumerate(courtyard_frames):
     # Get detector spikes
     # **TODO** asynchronous loop
     detector_spikes = pull_spikes(NUM_TIMESTEPS_PER_FRAME + 1, detector_pop.spike_sink, runtime)
-    detector_spike_ids = detector_spikes[0][1]
-    #print(len(detector_spike_ids))
+    detector_spike_ids = np.concatenate([s[1] + o for s, o in zip(detector_spikes, detector_offsets)])
 
     # Unravel to get x, y and detector
     detector_spike_ids = np.unravel_index(detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, len(Detector)))
@@ -406,4 +485,5 @@ for i, f in enumerate(courtyard_frames):
                      (255, 255, 255))
     cv2.imshow("Output", output_image)
     cv2.waitKey(1)
+
 
