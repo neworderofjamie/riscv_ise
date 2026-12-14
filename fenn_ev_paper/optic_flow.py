@@ -102,7 +102,6 @@ class CUBALIFIE:
             {"Spike": backend.SlicedEventSink(self.spike_sink, True)},
             name=name)
 
-
 # Size of (square) camera input 
 INPUT_SIZE = 320
 
@@ -190,6 +189,61 @@ for yi in range(MACRO_PIXEL_SIZE):
         assert np.all(row_inds < NUM_DETECTORS)
         macro_pixel_detector_inh_conn.append(row_inds)
 
+
+class Visualiser:
+    def __init__(self):
+        cv2.namedWindow("Output")
+
+        self.output = np.zeros((DETECTOR_SIZE, DETECTOR_SIZE, 2))
+        self.output_image = np.zeros((DETECTOR_SIZE * OUTPUT_SCALE, DETECTOR_SIZE * OUTPUT_SCALE, 3),
+                                     dtype=np.uint8)
+
+        self.output_start_x, self.output_start_y = np.meshgrid(np.arange(DETECTOR_SIZE), np.arange(DETECTOR_SIZE))
+        self.output_start_x *= OUTPUT_SCALE
+        self.output_start_y *= OUTPUT_SCALE
+
+        
+    def update(self, detector_pop, runtime, detector_offsets):
+        detector_spikes = pull_spikes(NUM_TIMESTEPS_PER_FRAME + 1, detector_pop.spike_sink, runtime)
+        detector_spike_ids = np.concatenate([s[1] + o for s, o in zip(detector_spikes, detector_offsets)])
+
+        # Unravel to get x, y and detector
+        detector_spike_ids = np.unravel_index(detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, len(Detector)))
+
+        # Split detector into direction and polarity
+        output_direction = (detector_spike_ids[2] & 0x2) >> 1
+        output_polarity = (detector_spike_ids[2] & 0x1)
+        output_positive = (output_polarity == 0)
+        output_negative = (output_polarity == 1)
+        positive_detector_spike_ids = (detector_spike_ids[0][output_positive], detector_spike_ids[1][output_positive], output_direction[output_positive])
+        negative_detector_spike_ids = (detector_spike_ids[0][output_negative], detector_spike_ids[1][output_negative], output_direction[output_negative])
+        
+        # Count positive and negative spikes in each output channel
+        positive_detector_sum = np.histogramdd(positive_detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, 2))[0]
+        negative_detector_sum = np.histogramdd(negative_detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, 2))[0]
+        # Split detector channel into horizontal/vertical and polarity
+        #output_channel = (detector_spike_ids[2] & 0x2) >> 1
+        #output_polarity = (2 * (detector_spike_ids[2] & 0x1)) - 1
+        
+        #print(np.sum(output_polarity))
+        # Make vectorised update
+        #output[detector_spike_ids[0], detector_spike_ids[1], output_channel] += output_polarity
+        self.output += (positive_detector_sum - negative_detector_sum)
+        self.output *= FLOW_PERSISTENCE
+
+        # Scale output to render size
+        scaled_output = np.round(self.output * OUTPUT_VECTOR_SCALE).astype(int)
+
+        # Draw optic flow arrows
+        self.output_image[:] = 0
+        for i in range(DETECTOR_SIZE):
+            for j in range(DETECTOR_SIZE):
+                cv2.line(self.output_image, (self.output_start_x[i,j], self.output_start_y[i,j]),
+                         (self.output_start_x[i,j] + scaled_output[i,j,0], self.output_start_y[i,j] + scaled_output[i, j, 1]),
+                         (255, 255, 255))
+        cv2.imshow("Output", self.output_image)
+        return cv2.waitKey(1)
+        
 parser = ArgumentParser("Optic flow demo")
 parser.add_argument("--device", action="store_true", help="Run model on FeNN hardware")
 parser.add_argument("--time", action="store_true", help="Record detailed timings using performance counters")
@@ -434,72 +488,41 @@ zero_and_push(detector_pop.spike_sink, runtime)
 print("Initialising")
 runtime.run(init_kernel)
 
-cv2.namedWindow("Output")
-
-output = np.zeros((DETECTOR_SIZE, DETECTOR_SIZE, 2))
-output_image = np.zeros((DETECTOR_SIZE * OUTPUT_SCALE, DETECTOR_SIZE * OUTPUT_SCALE, 3),
-                        dtype=np.uint8)
-
-output_start_x, output_start_y = np.meshgrid(np.arange(DETECTOR_SIZE), np.arange(DETECTOR_SIZE))
-output_start_x *= OUTPUT_SCALE
-output_start_y *= OUTPUT_SCALE
-
-assert not args.device
 
 input_spike_views = get_views(runtime, event_input)
 
+visualiser = Visualiser()
+    
 # **TEMP** run 10 frames
 detector_offsets = np.concatenate(([0], detector_splits))
-for i, f in enumerate(courtyard_frames):
-    print(f"{i}/{len(courtyard_frames)}")
-    # Copy data to array host pointer
-    for a, v in zip(f, input_spike_views):
-        v[:len(a)] = a
-    runtime.push_state_to_device(event_input)
+if args.device:
+    # Configure downsampling
+    runtime.downsampler.x_scale = 0.125
+    runtime.downsampler.y_scale = 0.125
+    runtime.downsampler.set_polarity_control(True, False, True)
+    runtime.downsampler.set_core_range(800, 800)
 
-    # Simulate
-    runtime.run(sim_kernel)
-    #print(f"\tNumber of router buffer overflows {runtime.slave_buffer_overflow}")
-    # Get detector spikes
-    # **TODO** asynchronous loop
-    detector_spikes = pull_spikes(NUM_TIMESTEPS_PER_FRAME + 1, detector_pop.spike_sink, runtime)
-    detector_spike_ids = np.concatenate([s[1] + o for s, o in zip(detector_spikes, detector_offsets)])
-
-    # Unravel to get x, y and detector
-    detector_spike_ids = np.unravel_index(detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, len(Detector)))
-
-    # Split detector into direction and polarity
-    output_direction = (detector_spike_ids[2] & 0x2) >> 1
-    output_polarity = (detector_spike_ids[2] & 0x1)
-    output_positive = (output_polarity == 0)
-    output_negative = (output_polarity == 1)
-    positive_detector_spike_ids = (detector_spike_ids[0][output_positive], detector_spike_ids[1][output_positive], output_direction[output_positive])
-    negative_detector_spike_ids = (detector_spike_ids[0][output_negative], detector_spike_ids[1][output_negative], output_direction[output_negative])
+    # Configure biases and ERC
+    runtime.genx320.set_bias_low()
+    runtime.genx320.enable_erc(20000.0)
+    runtime.genx320.start_streaming()
     
-    # Count positive and negative spikes in each output channel
-    positive_detector_sum = np.histogramdd(positive_detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, 2))[0]
-    negative_detector_sum = np.histogramdd(negative_detector_spike_ids, (DETECTOR_SIZE, DETECTOR_SIZE, 2))[0]
-    # Split detector channel into horizontal/vertical and polarity
-    #output_channel = (detector_spike_ids[2] & 0x2) >> 1
-    #output_polarity = (2 * (detector_spike_ids[2] & 0x1)) - 1
-    
-    #print(np.sum(output_polarity))
-    # Make vectorised update
-    #output[detector_spike_ids[0], detector_spike_ids[1], output_channel] += output_polarity
-    output += (positive_detector_sum - negative_detector_sum)
-    output *= FLOW_PERSISTENCE
+    while True:
+        runtime.run(sim_kernel)
+        
+        visualiser.update(detector_pop, runtime, detector_offsets)
 
-    # Scale output to render size
-    scaled_output = np.round(output * OUTPUT_VECTOR_SCALE).astype(int)
+    runtime.genx320.stop_streaming()
+else:
+    for i, f in enumerate(courtyard_frames):
+        print(f"{i}/{len(courtyard_frames)}")
+        # Copy data to array host pointer
+        for a, v in zip(f, input_spike_views):
+            v[:len(a)] = a
+        runtime.push_state_to_device(event_input)
 
-    # Draw optic flow arrows
-    output_image[:] = 0
-    for i in range(DETECTOR_SIZE):
-        for j in range(DETECTOR_SIZE):
-            cv2.line(output_image, (output_start_x[i,j], output_start_y[i,j]),
-                     (output_start_x[i,j] + scaled_output[i,j,0], output_start_y[i,j] + scaled_output[i, j, 1]),
-                     (255, 255, 255))
-    cv2.imshow("Output", output_image)
-    cv2.waitKey(1)
-
+        # Simulate
+        runtime.run(sim_kernel)
+        
+        visualiser.update(detector_pop, runtime, detector_offsets)
 
