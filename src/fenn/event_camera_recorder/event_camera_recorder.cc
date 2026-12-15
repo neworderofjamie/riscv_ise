@@ -37,7 +37,7 @@ constexpr size_t numCores = 2;
 
 
 void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> &scalarInitData,
-                  uint32_t coreID, uint32_t timePtr, uint32_t eventBufferPtr, 
+                  uint32_t coreID, uint32_t timePtr, uint32_t eventBufferPtr, uint32_t eventBufferEndPtr,
                   uint32_t bufferOverflowCountPtr, uint32_t readyFlagPtr,
                   ::Common::Barrier &barrier)
 {
@@ -61,10 +61,10 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
 
         // Configure downsampler to produce 32x32 events with 
         // seperate polarity and split evenly between cores
-        deviceControl->getDownsampler()->setXScale(0.1);
-        deviceControl->getDownsampler()->setYScale(0.1);
-        deviceControl->getDownsampler()->setPolarityControl(true, true, false);
-        deviceControl->getDownsampler()->setCoreRange(1024, 1024);
+        //deviceControl->getDownsampler()->setXScale(0.1);
+        //deviceControl->getDownsampler()->setYScale(0.1);
+        //deviceControl->getDownsampler()->setPolarityControl(true, true, false);
+        //deviceControl->getDownsampler()->setCoreRange(1024, 1024);
         
         LOGI << "Starting MIPI status: activate lanes = " << deviceControl->getMIPICSI2Receiver()->getActiveLanes() << " SLB full="<< deviceControl->getMIPICSI2Receiver()->isStreamLineBufferFull() << ", SPFNF=" << deviceControl->getMIPICSI2Receiver()->isShortPacketFIFONotempty() << ", SPFF=" << deviceControl->getMIPICSI2Receiver()->isShortPacketFIFOFull();
         LOGI << "Starting MIPI packet count: " << deviceControl->getMIPICSI2Receiver()->getPacketCount();
@@ -84,20 +84,20 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
     device.memcpyDataToDevice(0, scalarInitData.data(), scalarInitData.size());
 
     barrier.wait();
-    LOGI << "Enabling";
+    LOGI << "Starting camera";
 
     // Put core into running state and start streaming data from camera and 
     if(coreID == 0) {
         deviceControl->getGenX320()->startStreaming();
     }
 
-    const size_t eventBufferBytes = ((4096 * 16) - eventBufferPtr);
     // While we can represent time
     std::vector<uint16_t> eventData;
-    while(wordData[timePtr / 4] < 32752) {
+    volatile const uint32_t *time = wordData + (timePtr / 4);
+    while(*time < 10000) {        
+        // Wait for cores and start cores
         barrier.wait();
-
-        LOGI << "Running " << readyFlagPtr;
+        LOGI << "Running from " << *time;
         if(coreID == 0) {
             deviceControl->setEnabled(true);
         }
@@ -110,9 +110,18 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
             const auto exceptionData = device.getExceptionData(4);
             LOGE_FENN_BACKEND << "Error running kernel cause:" << exceptionData.cause << ", PC:" << exceptionData.pc;
         }
+        
+        // Wait for barrier and stop cores
+        barrier.wait();
+        if(coreID == 0) {
+            deviceControl->setEnabled(false);
+        }
 
         // Resize event data to make space for a new block of data
         const size_t eventDataStart = eventData.size();
+        const size_t eventBufferBytes = wordData[eventBufferEndPtr / 4] - eventBufferPtr;
+        LOGI << wordData[eventBufferEndPtr / 4] << ", " << eventBufferPtr;
+        LOGI << eventBufferBytes << " of events";
         eventData.resize(eventData.size() + (eventBufferBytes / 2));
         device.memcpyDataFromDevice(reinterpret_cast<uint8_t*>(eventData.data() + eventDataStart),
                                     eventBufferPtr, eventBufferBytes);                                           
@@ -123,8 +132,7 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
     barrier.wait();
     if(coreID == 0) {
         deviceControl->getGenX320()->stopStreaming();
-        deviceControl->setEnabled(false);
-        
+ 
         LOGI << "Ending MIPI status: activate lanes = " << deviceControl->getMIPICSI2Receiver()->getActiveLanes() << " SLB full="<< deviceControl->getMIPICSI2Receiver()->isStreamLineBufferFull() << ", SPFNF=" << deviceControl->getMIPICSI2Receiver()->isShortPacketFIFONotempty() << ", SPFF=" << deviceControl->getMIPICSI2Receiver()->isShortPacketFIFOFull();
         LOGI << "Ending MIPI packet count: " << deviceControl->getMIPICSI2Receiver()->getPacketCount();
     }
@@ -172,6 +180,7 @@ int main(int argc, char** argv)
     // **TODO** time should be initialised to 1 << 15
     const uint32_t readyFlagPtr = FeNN::Common::AppUtils::allocateScalarAndZero(4, scalarInitData);
     const uint32_t timePtr = FeNN::Common::AppUtils::allocateScalarAndZero(4, scalarInitData);
+    const uint32_t eventBufferEndPtr = FeNN::Common::AppUtils::allocateScalarAndZero(4, scalarInitData); 
     const uint32_t bufferOverflowCountPtr = FeNN::Common::AppUtils::allocateScalarAndZero(4, scalarInitData);
     const uint32_t eventBufferPtr = FeNN::Common::AppUtils::allocateScalarAndZero((64 * 1024) - scalarInitData.size(), scalarInitData);
 
@@ -182,6 +191,7 @@ int main(int argc, char** argv)
             Assembler::ScalarRegisterAllocator &scalarRegisterAllocator)
         {
             ALLOCATE_SCALAR(STime);
+            ALLOCATE_SCALAR(STimeEnd);
             ALLOCATE_SCALAR(SEventBuffer);
             ALLOCATE_SCALAR(SEventBufferEnd);
 
@@ -191,26 +201,14 @@ int main(int argc, char** argv)
 
             // Start time at value stroed in memory
             c.lw(*STime, FeNN::Common::Reg::X0, timePtr);
-
+            
             // Get start and end address of event buffer
             c.li(*SEventBuffer, eventBufferPtr);
             c.li(*SEventBufferEnd, (4096 * 16) - 2);
+            
+            // Calculate end time
+            c.addi(*STimeEnd, *STime, 100);
 
-            /*addEvents:
-                beq a0,a1,.eventLoopEnd     ; routerBufferStart != routerBufferEnd
-                beq a2,a3,.eventLoopEnd     ; outputBufferStart != outputBufferEnd
-                sh a4,0(a2)                 ; *outputBufferStart = time
-                addi a2,a2,2                ; *outputBufferStart += 2
-            .eventLoopStart
-                beq a1,a0,.eventLoopEnd     ; If routerBufferStart == routerBufferEnd, goto eventLoopEnd
-                beq a2,a3,.eventLoopEnd    ; If outputBufferStart == outputBufferEnd, goto eventLoopEnd
-                lw a5,0(a0)                 ; event = *routerBufferStart
-                addi a0,a0,4                ; routerBufferStart += 4    
-                sh a5,0(a2)                 ; *outputBufferStart = event
-                addi a2,a2,2                ; outputBufferStart += 2
-                j .eventLoopStart
-            .eventLoopEnd:
-                ret*/
             auto timeLoop = c.L();
             {
                 ALLOCATE_SCALAR(SLoopStartCycleLow);
@@ -234,9 +232,9 @@ int main(int argc, char** argv)
                     // If there's no events, go to end
                     auto eventLoopEnd = Assembler::createLabel();
                     c.beq(*SRouterEventBuffer, *SRouterEventBufferEnd, eventLoopEnd);
+                    c.beq(*SEventBuffer, *SEventBufferEnd, eventLoopEnd);                    
                     
                     // Write time to event buffer
-                    // **NOTE check at end of timestep means this won't overflow
                     c.sh(*STime, *SEventBuffer);
                     c.addi(*SEventBuffer, *SEventBuffer, 2);
 
@@ -266,13 +264,13 @@ int main(int argc, char** argv)
                 // Wait until 1ms of clock cycles has elapsed since start of loop
                 Assembler::Utils::generateWaitElapsedCycles(c, scalarRegisterAllocator, 
                                                             *SLoopStartCycleLow, *SLoopStartCycleHigh, 
-                                                            clockSpeedMhz * 100);
+                                                            clockSpeedMhz * 1000);
 
                 // Increment time
                 c.addi(*STime, *STime, 1);
                 
                 // If we still have event buffer space
-                c.bne(*SEventBuffer, *SEventBufferEnd, timeLoop);
+                c.bne(*STime, *STimeEnd, timeLoop);
             }
 
             // Store buffer overflow count
@@ -284,6 +282,7 @@ int main(int argc, char** argv)
 
             // Store end time
             c.sw(*STime, FeNN::Common::Reg::X0, timePtr);
+            c.sw(*SEventBuffer, FeNN::Common::Reg::X0, eventBufferEndPtr);
         });
 
     // Dump to coe file
@@ -298,7 +297,7 @@ int main(int argc, char** argv)
         // Create thread
         threads[i] = std::thread(
             deviceThread, std::cref(code), std::cref(scalarInitData), i, 
-            timePtr, eventBufferPtr, bufferOverflowCountPtr, readyFlagPtr, 
+            timePtr, eventBufferPtr, eventBufferEndPtr, bufferOverflowCountPtr, readyFlagPtr, 
             std::ref(barrier));
         
         // Name thread
