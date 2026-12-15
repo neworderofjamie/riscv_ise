@@ -44,6 +44,7 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
     LOGI << "Creating device (" << coreID << " / " << numCores << ")";
     FeNN::Common::Device device(coreID, numCores);
     volatile const uint32_t *wordData = reinterpret_cast<volatile uint32_t*>(device.getDataMemory());
+    
     std::unique_ptr<FeNN::Common::DeviceControl> deviceControl;
     if(coreID == 0) {
         deviceControl = std::make_unique<FeNN::Common::DeviceControl>(numCores);
@@ -91,13 +92,13 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
         deviceControl->getGenX320()->startStreaming();
     }
 
-    // While we can represent time
+    // Record for 10s
     std::vector<uint16_t> eventData;
-    volatile const uint32_t *time = wordData + (timePtr / 4);
-    while(*time < 10000) {        
+    const uint32_t bufferOverflowCount = wordData[bufferOverflowCountPtr / 4];
+    for(int i = 0; i < 100; i++) {
         // Wait for cores and start cores
         barrier.wait();
-        LOGI << "Running from " << *time;
+
         if(coreID == 0) {
             deviceControl->setEnabled(true);
         }
@@ -116,12 +117,15 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
         if(coreID == 0) {
             deviceControl->setEnabled(false);
         }
+        
+        
+        if(bufferOverflowCount > 0) {
+            LOGW << bufferOverflowCount << " events overflowed buffer";
+        }
 
         // Resize event data to make space for a new block of data
         const size_t eventDataStart = eventData.size();
         const size_t eventBufferBytes = wordData[eventBufferEndPtr / 4] - eventBufferPtr;
-        LOGI << wordData[eventBufferEndPtr / 4] << ", " << eventBufferPtr;
-        LOGI << eventBufferBytes << " of events";
         eventData.resize(eventData.size() + (eventBufferBytes / 2));
         device.memcpyDataFromDevice(reinterpret_cast<uint8_t*>(eventData.data() + eventDataStart),
                                     eventBufferPtr, eventBufferBytes);                                           
@@ -136,13 +140,6 @@ void deviceThread(const std::vector<uint32_t> &code, const std::vector<uint8_t> 
         LOGI << "Ending MIPI status: activate lanes = " << deviceControl->getMIPICSI2Receiver()->getActiveLanes() << " SLB full="<< deviceControl->getMIPICSI2Receiver()->isStreamLineBufferFull() << ", SPFNF=" << deviceControl->getMIPICSI2Receiver()->isShortPacketFIFONotempty() << ", SPFF=" << deviceControl->getMIPICSI2Receiver()->isShortPacketFIFOFull();
         LOGI << "Ending MIPI packet count: " << deviceControl->getMIPICSI2Receiver()->getPacketCount();
     }
-    LOGI << "Cores disabled";
-
-    const uint32_t bufferOverflowCount = wordData[bufferOverflowCountPtr / 4];
-    if(bufferOverflowCount > 0) {
-        LOGW << bufferOverflowCount << " events overflowed buffer";
-    }
-
     
     // Save event data
     std::ofstream eventFile("core_" + std::to_string(coreID) + "_events.bin", 
