@@ -1,17 +1,50 @@
 import numpy as np
-events = np.fromfile("core_0_events.bin", dtype=np.uint16)
+import matplotlib.pyplot as plt
 
-# Find timestep boundaries and split events
-timesteps = np.where((events & (1 << 15)) != 0)[0]
-event_timesteps = np.split(events, timesteps)[1:]
+TIME_BIN_MS = 100
+RESOLUTION = (32, 32, 2)
 
-# Extract timestamps
-event_timestamps = [e[0] & 32767 for e in event_timesteps]
+def load_and_frame(filename, resolution, offset=0):
+    events = np.fromfile(filename, dtype=np.uint16)
 
-# Remove these from events
-event_timestamps = [int(e[0] & 32767) for e in event_timesteps]
+    # Find timestep boundaries and split events
+    timesteps = np.where((events & (1 << 15)) != 0)[0]
+    event_timesteps = np.split(events, timesteps)[1:]
 
-event_frames = [np.bincount(e, minlength=1119) for e in event_timesteps]
+    # Extract timestamps
+    event_timestamps = [int(e[0] & 32767) for e in event_timesteps]
 
-event_frames = np.hstack(event_frames)
-print(event_frames.shape)
+    # Remove these from events and apply offset
+    event_timesteps = [e[1:] + offset for e in event_timesteps]
+
+    # Frame
+    num_pixels = np.prod(resolution)
+    event_frames = [np.bincount(e, minlength=num_pixels) for e in event_timesteps]
+
+    # Chop off end to make multiple of time bins
+    num_time_bins = len(event_frames) // TIME_BIN_MS
+    event_frames = event_frames[:TIME_BIN_MS * num_time_bins]
+
+    # Stack frames and reshape
+    event_frames = np.vstack(event_frames)
+    event_frames = np.reshape(event_frames, (num_time_bins, TIME_BIN_MS) + resolution)
+    
+    # Sum over bins
+    event_time_bins = np.sum(event_frames, axis=1)
+    
+    # If there is a polarity component, subtract polarities and return
+    if len(event_time_bins.shape) == 4:
+        return event_time_bins[:,:,:,1] - event_time_bins[:,:,:,0]
+    # Otherewise, return directly
+    else:
+        return event_time_bins
+
+core_0_frame = load_and_frame("core_0_events.bin", RESOLUTION)
+core_1_frame = load_and_frame("core_1_events.bin", RESOLUTION, 858)
+
+fig, axes = plt.subplots(7, 7, sharex="col", sharey="row")
+
+for i, a in enumerate(axes.flatten()):
+    a.imshow(core_0_frame[i] + core_1_frame[i], aspect=1.0)
+
+plt.show()
