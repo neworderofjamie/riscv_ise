@@ -174,9 +174,8 @@ int main(int argc, char** argv)
     std::vector<int16_t> vectorInitData;
 
     // Allocate scalar arrays
-    // **TODO** time should be initialised to 1 << 15
     const uint32_t readyFlagPtr = FeNN::Common::AppUtils::allocateScalarAndZero(4, scalarInitData);
-    const uint32_t timePtr = FeNN::Common::AppUtils::allocateScalarAndZero(4, scalarInitData);
+    const uint32_t timePtr = FeNN::Common::AppUtils::allocateScalarAndSet<uint32_t>(1 << 15, scalarInitData);
     const uint32_t eventBufferEndPtr = FeNN::Common::AppUtils::allocateScalarAndZero(4, scalarInitData); 
     const uint32_t bufferOverflowCountPtr = FeNN::Common::AppUtils::allocateScalarAndZero(4, scalarInitData);
     const uint32_t eventBufferPtr = FeNN::Common::AppUtils::allocateScalarAndZero((64 * 1024) - scalarInitData.size(), scalarInitData);

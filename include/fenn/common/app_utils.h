@@ -12,6 +12,7 @@
 // Standard C includes
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 
 // Common includes
 #include "fenn/common/fenn_common_export.h"
@@ -46,6 +47,22 @@ FENN_COMMON_EXPORT uint32_t allocateScalarSeedAndInit(std::vector<uint8_t> &memo
 
 // Allocate word-aligned memory
 FENN_COMMON_EXPORT uint32_t allocateScalarAndZero(size_t numBytes, std::vector<uint8_t> &memory);
+
+template<typename T>
+uint32_t allocateScalarAndSet(T value, std::vector<uint8_t> &memory)
+{
+    // Allocate memory and zero
+    const size_t numBytes = sizeof(T);
+    
+    // Allocate memory
+    const uint32_t startBytes = allocateScalarAndZero(numBytes, memory);
+
+    // Copy value
+    std::memcpy(memory.data() + startBytes, reinterpret_cast<const uint8_t*>(&value), numBytes);
+    
+    // Return start address
+    return static_cast<uint32_t>(startBytes);
+}
 
 FENN_COMMON_EXPORT uint32_t loadScalars(const std::string &filename, std::vector<uint8_t> &memory);
 
