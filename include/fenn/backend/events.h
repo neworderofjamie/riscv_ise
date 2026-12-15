@@ -375,11 +375,8 @@ public:
 class FENN_BACKEND_EXPORT GenX320EventChannelSink : public Frontend::EventChannelSink, public EventSinkRouterKeyImplementation
 {
 public:
-    // **HACK** this is specific to 
-    // a) dual-core FeNN 
-    // b) correct overlap for 5x5 convolutions with stride 2 in the first layer!
-    GenX320EventChannelSink(Private)
-    :   Frontend::EventChannelSink(Private(), {1190}, false, "genx320_sink")
+    GenX320EventChannelSink(Private, const std::vector<size_t> &shape)
+    :   Frontend::EventChannelSink(Private(), shape, false, "genx320_sink")
     {}
 
     //------------------------------------------------------------------------
@@ -419,10 +416,10 @@ public:
     //------------------------------------------------------------------------
     // Static API
     //------------------------------------------------------------------------
-    static std::shared_ptr<GenX320> create()
+    static std::shared_ptr<GenX320> create(const std::vector<size_t> &shape)
     {
         // Create sink
-        auto sink = std::make_shared<const GenX320EventChannelSink>(Private());
+        auto sink = std::make_shared<const GenX320EventChannelSink>(Private(), shape);
 
         // Create source
         auto source = std::make_shared<const EventChannelSource>(Private(), sink->getShape(), sink,

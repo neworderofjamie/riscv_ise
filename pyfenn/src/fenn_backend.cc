@@ -125,7 +125,8 @@ PYBIND11_MODULE(_fenn_backend, m)
     // fenn_backend.GenX320
     //------------------------------------------------------------------------
     pybind11::class_<Backend::GenX320, Frontend::ModelComponent, std::shared_ptr<Backend::GenX320>>(m, "GenX320")
-        .def(pybind11::init(&Backend::GenX320::create))
+        .def(pybind11::init(&Backend::GenX320::create),
+             pybind11::arg("shape"))
         
         WRAP_PROPERTY_RO("source", Backend, GenX320, Source);
 
