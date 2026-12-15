@@ -44,7 +44,7 @@ core_1_frame = load_and_frame("core_1_events.bin", RESOLUTION, 858)
 
 fig, axes = plt.subplots(7, 7, sharex="col", sharey="row")
 
-for i, a in enumerate(axes.flatten()):
-    a.imshow(core_0_frame[i] + core_1_frame[i], aspect=1.0)
+for a, c0, c1 in zip(axes.flatten(), core_0_frame, core_1_frame):
+    a.imshow(c0 + c1, aspect=1.0)
 
 plt.show()
