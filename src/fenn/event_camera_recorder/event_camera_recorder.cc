@@ -196,6 +196,21 @@ int main(int argc, char** argv)
             c.li(*SEventBuffer, eventBufferPtr);
             c.li(*SEventBufferEnd, (4096 * 16) - 2);
 
+            /*addEvents:
+                beq a0,a1,.eventLoopEnd     ; routerBufferStart != routerBufferEnd
+                beq a2,a3,.eventLoopEnd     ; outputBufferStart != outputBufferEnd
+                sh a4,0(a2)                 ; *outputBufferStart = time
+                addi a2,a2,2                ; *outputBufferStart += 2
+            .eventLoopStart
+                beq a1,a0,.eventLoopEnd     ; If routerBufferStart == routerBufferEnd, goto eventLoopEnd
+                beq a2,a3,.eventLoopEnd    ; If outputBufferStart == outputBufferEnd, goto eventLoopEnd
+                lw a5,0(a0)                 ; event = *routerBufferStart
+                addi a0,a0,4                ; routerBufferStart += 4    
+                sh a5,0(a2)                 ; *outputBufferStart = event
+                addi a2,a2,2                ; outputBufferStart += 2
+                j .eventLoopStart
+            .eventLoopEnd:
+                ret*/
             auto timeLoop = c.L();
             {
                 ALLOCATE_SCALAR(SLoopStartCycleLow);
@@ -220,27 +235,31 @@ int main(int argc, char** argv)
                     auto eventLoopEnd = Assembler::createLabel();
                     c.beq(*SRouterEventBuffer, *SRouterEventBufferEnd, eventLoopEnd);
                     
-                    // Write time to event buffer and advance pointer
+                    // Write time to event buffer
+                    // **NOTE check at end of timestep means this won't overflow
                     c.sh(*STime, *SEventBuffer);
                     c.addi(*SEventBuffer, *SEventBuffer, 2);
 
-                    // Loop through events
+                    // Loop over router events
                     auto eventLoopStart = c.L();
-                    c.beq(*SRouterEventBuffer, *SRouterEventBufferEnd, eventLoopEnd);
                     {
                         ALLOCATE_SCALAR(SEvent);
 
-                        // Load event
-                        c.lw(*SEvent, *SRouterEventBuffer, 0);
-                        c.addi(*SRouterEventBuffer, *SRouterEventBuffer, 4);
+                        // If there's no more events or we're out of buffer space, goto end
+                        c.beq(*SRouterEventBuffer, *SRouterEventBufferEnd, eventLoopEnd);
+                        c.beq(*SEventBuffer, *SEventBufferEnd, eventLoopEnd);
 
-                        // Write to event buffer and advance pointer
+                        // Load event
+                        c.lw(*SEvent, *SRouterEventBuffer);
+                        c.addi(*SRouterEventBuffer, *SRouterEventBuffer, 4);
+                        
+                        // Write event to buffer
                         c.sh(*SEvent, *SEventBuffer);
                         c.addi(*SEventBuffer, *SEventBuffer, 2);
-
-                        // If we haven't run out of buffer, goto next event
-                        c.bne(*SEventBuffer, *SEventBufferEnd, eventLoopStart);
+                        
+                        c.j_(eventLoopStart);
                     }
+                    
                     c.L(eventLoopEnd);
                 }
 
