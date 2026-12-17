@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 TIME_BIN_MS = 100
-RESOLUTION = (32, 32, 2)
+RESOLUTION = (64, 64, 2)
 
 def load_and_frame(filename, resolution, offset=0):
     events = np.fromfile(filename, dtype=np.uint16)
@@ -13,10 +13,15 @@ def load_and_frame(filename, resolution, offset=0):
 
     # Extract timestamps
     event_timestamps = [int(e[0] & 32767) for e in event_timesteps]
+    print(f"Last timestamp: {event_timestamps[-1]}")
 
     # Remove these from events and apply offset
     event_timesteps = [e[1:] + offset for e in event_timesteps]
-
+    
+    counts = [len(e) for e in event_timesteps]
+    print(f"{len(event_timesteps)} timesteps recorded")
+    print(f"Events per-timestep: min={np.amin(counts)}, max={np.amax(counts)}, average={np.mean(counts)}")
+    
     # Frame
     num_pixels = np.prod(resolution)
     event_frames = [np.bincount(e, minlength=num_pixels) for e in event_timesteps]
@@ -32,6 +37,9 @@ def load_and_frame(filename, resolution, offset=0):
     # Sum over bins
     event_time_bins = np.sum(event_frames, axis=1)
     
+    # Swap X and Y
+    event_time_bins = np.swapaxes(event_time_bins, 1, 2)
+
     # If there is a polarity component, subtract polarities and return
     if len(event_time_bins.shape) == 4:
         return event_time_bins[:,:,:,1] - event_time_bins[:,:,:,0]
@@ -40,11 +48,11 @@ def load_and_frame(filename, resolution, offset=0):
         return event_time_bins
 
 core_0_frame = load_and_frame("core_0_events.bin", RESOLUTION)
-core_1_frame = load_and_frame("core_1_events.bin", RESOLUTION, 858)
+core_1_frame = load_and_frame("core_1_events.bin", RESOLUTION, 4096)
 
 fig, axes = plt.subplots(7, 7, sharex="col", sharey="row")
 
 for a, c0, c1 in zip(axes.flatten(), core_0_frame, core_1_frame):
-    a.imshow(c0 + c1, aspect=1.0)
+    a.imshow(c0 + c1, aspect=1.0, vmin=-10, vmax=10, cmap="jet")
 
 plt.show()
