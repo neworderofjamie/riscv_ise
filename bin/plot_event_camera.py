@@ -1,8 +1,8 @@
 import numpy as np
 import matplotlib.pyplot as plt
+import sys
 
 TIME_BIN_MS = 100
-RESOLUTION = (64, 64, 2)
 
 def load_and_frame(filename, resolution, offset=0):
     events = np.fromfile(filename, dtype=np.uint16)
@@ -47,12 +47,17 @@ def load_and_frame(filename, resolution, offset=0):
     else:
         return event_time_bins
 
-core_0_frame = load_and_frame("core_0_events.bin", RESOLUTION)
-core_1_frame = load_and_frame("core_1_events.bin", RESOLUTION, 4096)
+
+dimension = int(sys.argv[3])
+resolution = (dimension, dimension, 2)
+
+core_0_frame = load_and_frame(sys.argv[1], resolution )
+core_1_frame = load_and_frame(sys.argv[2], resolution, dimension * dimension)
 
 fig, axes = plt.subplots(7, 7, sharex="col", sharey="row")
 
-for a, c0, c1 in zip(axes.flatten(), core_0_frame, core_1_frame):
+for i, (a, c0, c1) in enumerate(zip(axes.flatten(), core_0_frame, core_1_frame)):
+    a.set_title(f"Time bin {i}")
     a.imshow(c0 + c1, aspect=1.0, vmin=-10, vmax=10, cmap="jet")
 
 plt.show()
