@@ -18,7 +18,7 @@ size_t getSplitDimension(const std::vector<size_t> &shape, size_t split, size_t 
 
     // Get size of dimension to split along
     const size_t originalSplitDimSize = shape.at(splitDimension);
-    assert(originalSplitDimSize > numSplits);
+    assert(originalSplitDimSize >= numSplits);
 
     if(numSplits == 1) {
         return originalSplitDimSize;
