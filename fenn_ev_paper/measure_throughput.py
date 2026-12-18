@@ -216,7 +216,7 @@ with open(f"throughput_{device}_perf.csv", "w") as csv_file:
         print(f"{num_neurons} neurons using {'DRAM' if use_dram_for_weights else 'URAM'} for weights, running on {num_cores} cores")
         
         # Loop through dense and sparse
-        for i, dense in enumerate([False]):
+        for i, dense in enumerate([True, False]):
             data = simulate_fenn(device, num_cores, num_neurons=num_neurons, num_timesteps=100,
                                  dense=dense, probability_connection=probability_connection,
                                  use_dram_for_weights=use_dram_for_weights, disassemble_code=False)
