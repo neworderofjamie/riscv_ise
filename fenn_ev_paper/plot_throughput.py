@@ -16,7 +16,7 @@ sparse_data = data[~data["Dense connectivity"]]
 
 sparse_data["equivalent_sops"] = (sparse_data["Num spikes"] * sparse_data["Num neurons"]) / sparse_data["derived_sim_time"] / 1e9
 
-fig, axes = plt.subplots(2, 1, figsize=(plot_settings.column_width, 2), sharex=True)
+fig, axes = plt.subplots(2, 1, figsize=(plot_settings.column_width, 2.5), sharex=True)
 sparse_actor = axes[0].plot(sparse_data["Num neurons"], sparse_data["derived_rtof"], label="Sparse")
 dense_actor = axes[0].plot(dense_data["Num neurons"], dense_data["derived_rtof"], label="Dense")
 axes[0].axhline(1.0, linestyle="--", color="gray")
@@ -35,6 +35,8 @@ for a in axes:
     
 fig.legend([dense_actor[0], sparse_actor[0], sparse_effective_actor[0]], ["Dense", "Sparse", "Sparse effective"], 
             ncol=3, loc="lower center", frameon=False)
-fig.tight_layout(pad=0, rect=[0.0, (0.125 if plot_settings.paper else 0.0), 1.0, 1.0])
+fig.tight_layout(pad=0, rect=[0.0, (0.12 if plot_settings.paper else 0.0), 1.0, 1.0])
 
+if not plot_settings.presentation:
+    fig.savefig("throughout.pdf")
 plt.show()
