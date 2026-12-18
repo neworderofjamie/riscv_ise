@@ -66,11 +66,12 @@ for (r, p), f in zip(product([64, 128], ["", "_on", "_off", "_merge"]), frame_in
     frames.append((load_and_frame(f"core_0_events_{r}_{r}{p}.bin", res)[f], 
                    load_and_frame(f"core_1_events_{r}_{r}{p}.bin", res, offset)[f]))
 
-fig, axes = plt.subplots(2, 4, figsize=(plot_settings.double_column_width, 2))
+fig, axes = plt.subplots(2, 4, figsize=(plot_settings.column_width, 2))
 
 cmap = sns.color_palette("vlag", as_cmap=True)
 for i, (a, f) in enumerate(zip(axes.flatten(), frames)):
-    a.imshow(f[0] + f[1], aspect=1.0, vmin=-10, vmax=10, cmap=cmap)
+    a.imshow(f[0] + f[1], aspect=1.0, vmin=-10, vmax=10, 
+             cmap=cmap, rasterized=True)
     # Loop through image axes
     
     sns.despine(ax=a)
@@ -88,4 +89,7 @@ axes[1,2].set_xlabel("Off-only")
 axes[1,3].set_xlabel("Merged")
 
 fig.tight_layout(pad=0)
+
+if not plot_settings.presentation:
+    fig.savefig("downsampler.pdf", dpi=600)
 plt.show()
